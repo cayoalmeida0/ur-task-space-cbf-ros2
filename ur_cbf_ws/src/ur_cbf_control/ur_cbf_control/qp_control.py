@@ -8,7 +8,7 @@ import numpy as np
 import osqp
 from scipy import sparse
 
-from ur_cbf_control.nominal_control import limit_vector_norm
+from ur_cbf_control.nominal_control import limit_task_velocity
 from ur_cbf_control.nominal_control import NominalControlError
 from ur_cbf_control.nominal_control import reorder_vector
 
@@ -430,6 +430,7 @@ def compute_qp_position_control(
     solver: BoxConstrainedQpSolver,
     cbf_matrix: Sequence[Sequence[float]] | None = None,
     cbf_lower_bound: Sequence[float] | None = None,
+    max_angular_speed: float | None = None,
 ) -> QpPositionControlResult:
     """Calcula o comando QP e o organiza na ordem do controlador ROS."""
 
@@ -452,9 +453,10 @@ def compute_qp_position_control(
             )
         task_jacobian = translational_jacobian
     try:
-        cartesian_velocity, cartesian_saturated = limit_vector_norm(
+        cartesian_velocity, cartesian_saturated = limit_task_velocity(
             desired_cartesian,
             max_cartesian_speed,
+            max_angular_speed=max_angular_speed,
         )
         model_velocity, diagnostics = solver.solve(
             jacobian=task_jacobian,

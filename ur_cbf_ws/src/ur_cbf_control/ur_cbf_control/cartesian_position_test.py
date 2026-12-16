@@ -34,6 +34,7 @@ from ur_cbf_control.nominal_control import compute_position_control
 from ur_cbf_control.nominal_control import NominalControlError
 from ur_cbf_control.nominal_control import reorder_vector
 from ur_cbf_control.nominal_control import rotation_error
+from ur_cbf_control.nominal_control import rotation_error_log
 from ur_cbf_control.qp_control import BoxConstrainedQpSolver
 from ur_cbf_control.qp_control import compute_qp_position_control
 from ur_cbf_control.qp_control import QpControlError
@@ -48,6 +49,9 @@ from ur_cbf_control.self_collision_cbf import SelfCollisionCbfConstraints
 from ur_cbf_control.self_collision_cbf import SelfCollisionCbfError
 from ur_cbf_control.task_frames import get_task_frame_spec
 from ur_cbf_control.trajectory import resolve_trajectory_waypoints
+from ur_cbf_control.velocity_profile import VelocityProfileConfig
+from ur_cbf_control.velocity_profile import resolve_symmetric_grasp_yaw
+from ur_cbf_control.velocity_profile import resolve_velocity_profile
 from ur_cbf_control.collision_spheres import evaluate_robot_collision_spheres
 from ur_cbf_control.workspace_boundary import WorkspaceBoundaryCbfConstraints
 from ur_cbf_control.workspace_boundary import WorkspaceBoundaryWitness
@@ -68,6 +72,11 @@ from ur_cbf_control.box_obstacle_cbf import (
     BoxObstacleCbfConstraints,
     BoxObstacleCbfError,
     formulate_box_obstacle_cbf,
+)
+from ur_cbf_control.cube_verification import (
+    CubeVerificationConfig,
+    CubeVerificationResult,
+    CubeVerificationTracker,
 )
 from ur_cbf_control.obstacle_visualization import (
     build_box_obstacle_marker_array,
@@ -107,8 +116,14 @@ class CartesianPositionTest(Node):
         self.declare_parameter("trajectory_profile", "simple")
         self.declare_parameter("target_offset", [0.0, 0.0, 0.01])
         self.declare_parameter("position_gains", [1.0, 1.0, 1.0])
+        self.declare_parameter("challenging_position_gains", [0.0, 0.0, 0.0])
         self.declare_parameter("task_control_mode", "pose")
         self.declare_parameter("orientation_gains", [0.5, 0.5, 0.5])
+        self.declare_parameter("challenging_orientation_gains", [0.0, 0.0, 0.0])
+        self.declare_parameter("couple_orientation_gains_to_position", False)
+        self.declare_parameter("max_angular_speed", 0.0)
+        self.declare_parameter("orientation_error_mode", "vee")
+        self.declare_parameter("grasp_yaw_symmetry_pi", False)
         self.declare_parameter("orientation_target_mode", "initial")
         self.declare_parameter("target_orientation_rpy", [0.0, 0.0, 0.0])
         # Objetos da cena Gazebo sao descritos em base_link por padrao. O
@@ -138,6 +153,7 @@ class CartesianPositionTest(Node):
         self.declare_parameter("manipulation_home_mode", "initial")
         self.declare_parameter("manipulation_home_position", [0.0, 0.0, 0.30])
         self.declare_parameter("manipulation_home_height", 0.30)
+        self.declare_parameter("manipulation_home_orientation_mode", "target")
         self.declare_parameter("manipulation_grasp_yaw", 0.0)
         self.declare_parameter("gripper_open_width", 0.08)
         self.declare_parameter("gripper_grasp_width", 0.035)
@@ -222,6 +238,18 @@ class CartesianPositionTest(Node):
         self.declare_parameter(
             "drop_box_witness_topic", "/drop_box/witness_markers"
         )
+        self.declare_parameter("require_cube_verification", False)
+        self.declare_parameter("cube_verification_min_lift_elevation", 0.010)
+        self.declare_parameter(
+            "cube_verification_transport_tcp_tolerance", 0.030
+        )
+        self.declare_parameter("cube_verification_drop_xy_tolerance", 0.010)
+        self.declare_parameter("cube_verification_drop_z_tolerance", 0.010)
+        self.declare_parameter("cube_verification_min_stable_duration", 1.0)
+        self.declare_parameter(
+            "cube_verification_max_stable_displacement", 0.002
+        )
+        self.declare_parameter("cube_verification_require_live_pose", True)
         self.declare_parameter("max_cartesian_speed", 0.01)
         self.declare_parameter("max_abs_joint_velocity", 0.10)
         self.declare_parameter("complex_max_cartesian_speed", 0.04)
@@ -229,8 +257,10 @@ class CartesianPositionTest(Node):
         self.declare_parameter("complex_max_control_duration", 120.0)
         self.declare_parameter("complex_max_wall_control_duration", 600.0)
         self.declare_parameter("position_tolerance", 0.001)
+        self.declare_parameter("intermediate_waypoint_tolerance", 0.0)
         self.declare_parameter("settle_duration", 0.5)
         self.declare_parameter("success_hold_duration", 0.5)
+        self.declare_parameter("intermediate_hold_duration", -1.0)
         self.declare_parameter("zero_hold_duration", 0.5)
         self.declare_parameter("max_control_duration", 30.0)
         self.declare_parameter("max_wall_control_duration", 180.0)
@@ -268,16 +298,41 @@ class CartesianPositionTest(Node):
             self.get_parameter("target_offset").value,
             dtype=float,
         ).reshape(-1)
-        self.position_gains = tuple(
+        self.configured_position_gains = tuple(
             float(value) for value in self.get_parameter("position_gains").value
         )
+        self.challenging_position_gains = tuple(
+            float(value)
+            for value in self.get_parameter("challenging_position_gains").value
+        )
+        self.position_gains = self.configured_position_gains
         self.task_control_mode = str(
             self.get_parameter("task_control_mode").value
         ).lower()
-        self.orientation_gains = tuple(
+        self.configured_orientation_gains = tuple(
             float(value)
             for value in self.get_parameter("orientation_gains").value
         )
+        self.challenging_orientation_gains = tuple(
+            float(value)
+            for value in self.get_parameter(
+                "challenging_orientation_gains"
+            ).value
+        )
+        self.couple_orientation_gains_to_position = bool(
+            self.get_parameter("couple_orientation_gains_to_position").value
+        )
+        self.configured_max_angular_speed = float(
+            self.get_parameter("max_angular_speed").value
+        )
+        self.orientation_error_mode = str(
+            self.get_parameter("orientation_error_mode").value
+        ).lower()
+        self.grasp_yaw_symmetry_pi = bool(
+            self.get_parameter("grasp_yaw_symmetry_pi").value
+        )
+        self.orientation_gains = self.configured_orientation_gains
+        self.max_angular_speed: float | None = None
         self.orientation_target_mode = str(
             self.get_parameter("orientation_target_mode").value
         ).lower()
@@ -322,6 +377,9 @@ class CartesianPositionTest(Node):
         self.manipulation_home_height = float(
             self.get_parameter("manipulation_home_height").value
         )
+        self.manipulation_home_orientation_mode = str(
+            self.get_parameter("manipulation_home_orientation_mode").value
+        ).lower()
         self.manipulation_grasp_yaw = float(
             self.get_parameter("manipulation_grasp_yaw").value
         )
@@ -507,6 +565,34 @@ class CartesianPositionTest(Node):
         self.drop_box_witness_topic = str(
             self.get_parameter("drop_box_witness_topic").value
         )
+        self.require_cube_verification = bool(
+            self.get_parameter("require_cube_verification").value
+        )
+        self.cube_verification_min_lift_elevation = float(
+            self.get_parameter("cube_verification_min_lift_elevation").value
+        )
+        self.cube_verification_transport_tcp_tolerance = float(
+            self.get_parameter(
+                "cube_verification_transport_tcp_tolerance"
+            ).value
+        )
+        self.cube_verification_drop_xy_tolerance = float(
+            self.get_parameter("cube_verification_drop_xy_tolerance").value
+        )
+        self.cube_verification_drop_z_tolerance = float(
+            self.get_parameter("cube_verification_drop_z_tolerance").value
+        )
+        self.cube_verification_min_stable_duration = float(
+            self.get_parameter("cube_verification_min_stable_duration").value
+        )
+        self.cube_verification_max_stable_displacement = float(
+            self.get_parameter(
+                "cube_verification_max_stable_displacement"
+            ).value
+        )
+        self.cube_verification_require_live_pose = bool(
+            self.get_parameter("cube_verification_require_live_pose").value
+        )
         self.max_cartesian_speed = float(
             self.get_parameter("max_cartesian_speed").value
         )
@@ -528,9 +614,15 @@ class CartesianPositionTest(Node):
         self.position_tolerance = float(
             self.get_parameter("position_tolerance").value
         )
+        self.intermediate_waypoint_tolerance = float(
+            self.get_parameter("intermediate_waypoint_tolerance").value
+        )
         self.settle_duration = float(self.get_parameter("settle_duration").value)
         self.success_hold_duration = float(
             self.get_parameter("success_hold_duration").value
+        )
+        self.intermediate_hold_duration = float(
+            self.get_parameter("intermediate_hold_duration").value
         )
         self.zero_hold_duration = float(
             self.get_parameter("zero_hold_duration").value
@@ -556,11 +648,68 @@ class CartesianPositionTest(Node):
             self.trajectory_profile,
             self.target_offset,
         )
-        if self.trajectory_profile in {"complex", "challenging"}:
-            self.max_cartesian_speed = self.complex_max_cartesian_speed
-            self.max_abs_joint_velocity = self.complex_max_abs_joint_velocity
-            self.max_control_duration = self.complex_max_control_duration
-            self.max_wall_control_duration = self.complex_max_wall_control_duration
+        self.velocity_profile = resolve_velocity_profile(
+            VelocityProfileConfig(
+                trajectory_profile=self.trajectory_profile,
+                task_type=self.task_type,
+                position_gains=self.configured_position_gains,
+                challenging_position_gains=self.challenging_position_gains,
+                orientation_gains=self.configured_orientation_gains,
+                challenging_orientation_gains=(
+                    self.challenging_orientation_gains
+                ),
+                couple_orientation_gains_to_position=(
+                    self.couple_orientation_gains_to_position
+                ),
+                max_angular_speed=self.configured_max_angular_speed,
+                manipulation_home_orientation_mode=(
+                    self.manipulation_home_orientation_mode
+                ),
+                orientation_error_mode=self.orientation_error_mode,
+                grasp_yaw_symmetry_pi=self.grasp_yaw_symmetry_pi,
+                position_tolerance=self.position_tolerance,
+                intermediate_waypoint_tolerance=self.intermediate_waypoint_tolerance,
+                success_hold_duration=self.success_hold_duration,
+                intermediate_hold_duration=self.intermediate_hold_duration,
+                settle_duration=self.settle_duration,
+                max_cartesian_speed=self.max_cartesian_speed,
+                max_abs_joint_velocity=self.max_abs_joint_velocity,
+                complex_max_cartesian_speed=self.complex_max_cartesian_speed,
+                complex_max_abs_joint_velocity=self.complex_max_abs_joint_velocity,
+                max_control_duration=self.max_control_duration,
+                max_wall_control_duration=self.max_wall_control_duration,
+                complex_max_control_duration=self.complex_max_control_duration,
+                complex_max_wall_control_duration=(
+                    self.complex_max_wall_control_duration
+                ),
+            )
+        )
+        self.position_gains = self.velocity_profile.effective_position_gains
+        self.orientation_gains = (
+            self.velocity_profile.effective_orientation_gains
+        )
+        self.max_angular_speed = (
+            self.velocity_profile.effective_max_angular_speed
+        )
+        self.manipulation_home_orientation_mode = (
+            self.velocity_profile.manipulation_home_orientation_mode
+        )
+        self.orientation_error_mode = (
+            self.velocity_profile.orientation_error_mode
+        )
+        self.grasp_yaw_symmetry_pi = (
+            self.velocity_profile.grasp_yaw_symmetry_pi
+        )
+        self.effective_manipulation_grasp_yaw = self.manipulation_grasp_yaw
+        self.grasp_yaw_flipped_pi = False
+        self.max_cartesian_speed = self.velocity_profile.max_cartesian_speed
+        self.max_abs_joint_velocity = (
+            self.velocity_profile.max_abs_joint_velocity
+        )
+        self.max_control_duration = self.velocity_profile.max_control_duration
+        self.max_wall_control_duration = (
+            self.velocity_profile.max_wall_control_duration
+        )
 
         self._validate_parameters()
         np.random.seed(self.random_seed)
@@ -632,6 +781,8 @@ class CartesianPositionTest(Node):
         self._latest_cube_pose_scene: np.ndarray | None = None
         self._latest_cube_orientation_scene: np.ndarray | None = None
         self._latest_cube_pose_receipt: float | None = None
+        self._cube_verifier: CubeVerificationTracker | None = None
+        self._last_cube_verification: CubeVerificationResult | None = None
 
         command_qos = QoSProfile(
             depth=1,
@@ -748,6 +899,11 @@ class CartesianPositionTest(Node):
                 f"cube_contact_activation={self.cube_cbf_contact_activation_distance:.3f} m; "
                 f"grasp_yaw={self.manipulation_grasp_yaw:.3f} rad; "
                 f"home_z_max={self.manipulation_home_height:.3f} m; "
+                f"position_gains={list(self.position_gains)}; "
+                f"tol_inter={self.velocity_profile.intermediate_position_tolerance:.4f} m; "
+                f"tol_final={self.position_tolerance:.4f} m; "
+                f"hold_inter={self.velocity_profile.intermediate_hold_duration:.3f} s; "
+                f"hold_final={self.success_hold_duration:.3f} s; "
                 f"uaibot={self.kinematics.mode} "
                 f"(solicitado={self.kinematics.requested_mode}); "
                 f"seed={self.random_seed}; "
@@ -818,6 +974,24 @@ class CartesianPositionTest(Node):
                 self.cube_cbf_contact_activation_distance
             ),
             "manipulation_home_height": self.manipulation_home_height,
+            "cube_verification_min_lift_elevation": (
+                self.cube_verification_min_lift_elevation
+            ),
+            "cube_verification_transport_tcp_tolerance": (
+                self.cube_verification_transport_tcp_tolerance
+            ),
+            "cube_verification_drop_xy_tolerance": (
+                self.cube_verification_drop_xy_tolerance
+            ),
+            "cube_verification_drop_z_tolerance": (
+                self.cube_verification_drop_z_tolerance
+            ),
+            "cube_verification_min_stable_duration": (
+                self.cube_verification_min_stable_duration
+            ),
+            "cube_verification_max_stable_displacement": (
+                self.cube_verification_max_stable_displacement
+            ),
         }
         for name, value in positive_values.items():
             if not math.isfinite(value) or value <= 0.0:
@@ -1247,6 +1421,32 @@ class CartesianPositionTest(Node):
             orientation /= np.linalg.norm(orientation)
         return position, orientation, "gazebo_pose"
 
+    def _record_cube_verification_sample(
+        self,
+        *,
+        simulated_seconds: float,
+        state: KinematicState,
+    ) -> None:
+        """Registra amostra cronologica do cubo e TCP para verificacao fisica."""
+
+        if self.task_type != "manipulation" or self._cube_verifier is None:
+            return
+        cube_pos, _, cube_source = self._current_cube_pose()
+        if self.waypoint_index == 0:
+            phase = "approach"
+        elif self.waypoint_index == 1:
+            phase = "transport"
+        else:
+            phase = "post_release"
+        self._cube_verifier.record(
+            sim_time_s=simulated_seconds,
+            waypoint_index=self.waypoint_index,
+            phase=phase,
+            cube_position_base=cube_pos,
+            tcp_position_base=state.position,
+            pose_source=cube_source,
+        )
+
     def _state_is_stale(self, now: float) -> bool:
         if self.latest_state_receipt is None:
             return True
@@ -1298,24 +1498,53 @@ class CartesianPositionTest(Node):
         )
         return state
 
+    def _is_manipulation_home_waypoint(self) -> bool:
+        return (
+            self.task_type == "manipulation"
+            and len(self.manipulation_targets) > 0
+            and self.waypoint_index == len(self.manipulation_targets) - 1
+        )
+
+    def _effective_task_control_mode(self) -> str:
+        if (
+            self._is_manipulation_home_waypoint()
+            and self.manipulation_home_orientation_mode == "position_only"
+        ):
+            return "position"
+        return self.task_control_mode
+
+    def _active_target_orientation(self) -> np.ndarray | None:
+        if (
+            self._is_manipulation_home_waypoint()
+            and self.manipulation_home_orientation_mode == "initial"
+            and self.initial_orientation is not None
+        ):
+            return self.initial_orientation
+        return self.target_orientation
+
     def _task_error(self, state: KinematicState) -> np.ndarray:
         """Monta o erro da tarefa posicional, vertical ou de pose completa."""
 
         if self.target_position is None:
             raise NominalControlError("Alvo cartesiano ainda nao foi definido.")
         position_error = self.target_position - np.asarray(state.position)
-        if self.task_control_mode == "position":
+        mode = self._effective_task_control_mode()
+        if mode == "position":
             return position_error
-        if self.target_orientation is None:
+        active_orientation = self._active_target_orientation()
+        if active_orientation is None:
             raise NominalControlError("Alvo de orientacao ainda nao foi definido.")
-        if self.task_control_mode == "position_vertical":
+        if mode == "position_vertical":
             current_axis = np.asarray(state.orientation_matrix[:, 2], dtype=float)
-            target_axis = np.asarray(self.target_orientation[:, 2], dtype=float)
+            target_axis = np.asarray(active_orientation[:, 2], dtype=float)
             tilt_error = np.cross(current_axis, target_axis)
             return np.concatenate((position_error, tilt_error[:2]))
-        return np.concatenate(
-            (position_error, rotation_error(state.orientation_matrix, self.target_orientation))
+        rot_err = (
+            rotation_error_log(state.orientation_matrix, active_orientation)
+            if self.orientation_error_mode == "log"
+            else rotation_error(state.orientation_matrix, active_orientation)
         )
+        return np.concatenate((position_error, rot_err))
 
     @staticmethod
     def _vertical_target_orientation(
@@ -1378,9 +1607,10 @@ class CartesianPositionTest(Node):
         self.get_logger().info(f"Garra: largura comandada={width:.4f} m.")
 
     def _task_jacobian(self, state: KinematicState) -> np.ndarray:
-        if self.task_control_mode == "position":
+        mode = self._effective_task_control_mode()
+        if mode == "position":
             return state.translational_jacobian
-        if self.task_control_mode == "position_vertical":
+        if mode == "position_vertical":
             # As duas componentes x/y da velocidade angular alteram o eixo z
             # do TCP. A componente em torno de z é deliberadamente livre,
             # preservando a redundância de yaw durante a manipulação.
@@ -1389,10 +1619,29 @@ class CartesianPositionTest(Node):
             )
         return state.geometric_jacobian
 
+    def _active_waypoint_tolerance(self) -> float:
+        return self.velocity_profile.tolerance_for_waypoint(
+            self.waypoint_index,
+            len(self.waypoint_offsets),
+        )
+
+    def _active_hold_abort_tolerance(self) -> float:
+        return self.velocity_profile.hold_abort_tolerance_for_waypoint(
+            self.waypoint_index,
+            len(self.waypoint_offsets),
+        )
+
+    def _active_waypoint_hold_duration(self) -> float:
+        return self.velocity_profile.hold_duration_for_waypoint(
+            self.waypoint_index,
+            len(self.waypoint_offsets),
+        )
+
     def _task_gains(self) -> tuple[float, ...]:
-        if self.task_control_mode == "position":
+        mode = self._effective_task_control_mode()
+        if mode == "position":
             return self.position_gains
-        if self.task_control_mode == "position_vertical":
+        if mode == "position_vertical":
             orientation_gains = self.orientation_gains
             if len(orientation_gains) == 1:
                 orientation_gains = orientation_gains * 2
@@ -2017,16 +2266,35 @@ class CartesianPositionTest(Node):
                 ),
                 "manipulability": manipulability_summary,
             },
+            "cube_verification": (
+                None
+                if self._last_cube_verification is None
+                else self._last_cube_verification.to_dict()
+            ),
             "parameters": {
                 "trajectory_profile": self.trajectory_profile,
                 "task_type": self.task_type,
                 "target_offset": self.target_offset.tolist(),
                 "position_gains": list(self.position_gains),
+                "configured_position_gains": list(
+                    self.configured_position_gains
+                ),
+                "challenging_position_gains": list(
+                    self.challenging_position_gains
+                ),
+                "challenging_position_gains_applied": (
+                    self.velocity_profile.challenging_gains_applied
+                ),
                 "task_control_mode": self.task_control_mode,
                 "orientation_gains": list(self.orientation_gains),
                 "orientation_target_mode": self.orientation_target_mode,
                 "target_orientation_rpy": list(self.target_orientation_rpy),
                 "manipulation_grasp_yaw": self.manipulation_grasp_yaw,
+                "effective_manipulation_grasp_yaw": (
+                    self.effective_manipulation_grasp_yaw
+                ),
+                "grasp_yaw_symmetry_pi": self.grasp_yaw_symmetry_pi,
+                "grasp_yaw_flipped_pi": self.grasp_yaw_flipped_pi,
                 "manipulation_object_frame": self.manipulation_object_frame,
                 "cube_pose_topic": self.cube_pose_topic,
                 "cube_pose_timeout": self.cube_pose_timeout,
@@ -2065,6 +2333,28 @@ class CartesianPositionTest(Node):
                 "drop_box_obstacle_frame": self.drop_box_obstacle_frame,
                 "drop_box_witness_mode": self.drop_box_witness_mode,
                 "drop_box_witness_topic": self.drop_box_witness_topic,
+                "require_cube_verification": self.require_cube_verification,
+                "cube_verification_min_lift_elevation": (
+                    self.cube_verification_min_lift_elevation
+                ),
+                "cube_verification_transport_tcp_tolerance": (
+                    self.cube_verification_transport_tcp_tolerance
+                ),
+                "cube_verification_drop_xy_tolerance": (
+                    self.cube_verification_drop_xy_tolerance
+                ),
+                "cube_verification_drop_z_tolerance": (
+                    self.cube_verification_drop_z_tolerance
+                ),
+                "cube_verification_min_stable_duration": (
+                    self.cube_verification_min_stable_duration
+                ),
+                "cube_verification_max_stable_displacement": (
+                    self.cube_verification_max_stable_displacement
+                ),
+                "cube_verification_require_live_pose": (
+                    self.cube_verification_require_live_pose
+                ),
                 "manipulation_home_mode": self.manipulation_home_mode,
                 "manipulation_home_position": (
                     self.manipulation_home_position.tolist()
@@ -2109,6 +2399,20 @@ class CartesianPositionTest(Node):
                 "max_cartesian_speed": self.max_cartesian_speed,
                 "max_abs_joint_velocity": self.max_abs_joint_velocity,
                 "position_tolerance": self.position_tolerance,
+                "intermediate_waypoint_tolerance": (
+                    self.intermediate_waypoint_tolerance
+                ),
+                "effective_intermediate_waypoint_tolerance": (
+                    self.velocity_profile.intermediate_position_tolerance
+                ),
+                "settle_duration": self.settle_duration,
+                "success_hold_duration": self.success_hold_duration,
+                "intermediate_hold_duration": self.intermediate_hold_duration,
+                "effective_intermediate_hold_duration": (
+                    self.velocity_profile.intermediate_hold_duration
+                ),
+                "zero_hold_duration": self.zero_hold_duration,
+                "velocity_profile": self.velocity_profile.to_record(),
                 "max_simulated_control_duration": self.max_control_duration,
                 "max_wall_control_duration": self.max_wall_control_duration,
                 "command_rate": self.command_rate,
@@ -2159,6 +2463,8 @@ class CartesianPositionTest(Node):
         if self.target_position is not None and self._last_position is not None:
             state = self._evaluate_kinematics()
             final_error_norm = float(np.linalg.norm(self._task_error(state)))
+        if self._cube_verifier is not None:
+            self._last_cube_verification = self._cube_verifier.evaluate()
         self._save_result(
             result="rejected",
             reason=reason,
@@ -2172,6 +2478,12 @@ class CartesianPositionTest(Node):
         self._publish_zero()
         error = self._task_error(state)
         timing = self._control_timing()
+        self._record_cube_verification_sample(
+            simulated_seconds=timing.simulated_seconds,
+            state=state,
+        )
+        if self._cube_verifier is not None:
+            self._last_cube_verification = self._cube_verifier.evaluate()
         self._record_trace(
             timing=timing,
             error=error,
@@ -2181,6 +2493,25 @@ class CartesianPositionTest(Node):
             joint_saturated=False,
         )
         final_error_norm = float(np.linalg.norm(error))
+        if (
+            self.task_type == "manipulation"
+            and self.require_cube_verification
+            and self._last_cube_verification is not None
+            and not self._last_cube_verification.passed
+        ):
+            reason = (
+                "Verificacao fisica do cubo reprovada apesar de sucesso "
+                f"cinematico: {self._last_cube_verification.summary_reason}"
+            )
+            self._save_result(
+                result="rejected",
+                reason=reason,
+                final_error_norm=final_error_norm,
+            )
+            self.get_logger().error(f"ENSAIO CARTESIANO REPROVADO: {reason}")
+            self.finished = True
+            self.exit_code = 1
+            return
         if not self._save_result(
             result="approved",
             reason="Tolerancia mantida durante a parada.",
@@ -2272,13 +2603,20 @@ class CartesianPositionTest(Node):
                 if self.orientation_target_mode == "initial":
                     self.target_orientation = self.initial_orientation.copy()
                 elif self.orientation_target_mode in {"vertical", "vertical_yaw"}:
+                    resolved_yaw = None
+                    if self.orientation_target_mode == "vertical_yaw":
+                        (
+                            self.effective_manipulation_grasp_yaw,
+                            self.grasp_yaw_flipped_pi,
+                        ) = resolve_symmetric_grasp_yaw(
+                            self.initial_orientation,
+                            self.manipulation_grasp_yaw,
+                            symmetry_pi=self.grasp_yaw_symmetry_pi,
+                        )
+                        resolved_yaw = self.effective_manipulation_grasp_yaw
                     self.target_orientation = self._vertical_target_orientation(
                         self.initial_orientation,
-                        (
-                            self.manipulation_grasp_yaw
-                            if self.orientation_target_mode == "vertical_yaw"
-                            else None
-                        ),
+                        resolved_yaw,
                     )
                 else:
                     self.target_orientation = homogeneous_transform_from_xyz_rpy(
@@ -2293,6 +2631,53 @@ class CartesianPositionTest(Node):
                         for target in self.manipulation_targets
                     )
                     self.target_position = self.manipulation_targets[0].copy()
+                    initial_cube_pos, _, _ = self._current_cube_pose()
+                    self._cube_verifier = CubeVerificationTracker(
+                        CubeVerificationConfig(
+                            initial_cube_position_base=(
+                                float(initial_cube_pos[0]),
+                                float(initial_cube_pos[1]),
+                                float(initial_cube_pos[2]),
+                            ),
+                            cylinder_position_base_xy=(
+                                float(self.cylinder_position[0]),
+                                float(self.cylinder_position[1]),
+                            ),
+                            drop_position_base_xy=(
+                                float(self.drop_position[0]),
+                                float(self.drop_position[1]),
+                            ),
+                            cylinder_radius_m=self.cylinder_radius,
+                            cube_size_m=self.cube_size,
+                            drop_box_size_m=(
+                                float(self.drop_box_size[0]),
+                                float(self.drop_box_size[1]),
+                                float(self.drop_box_size[2]),
+                            ),
+                            drop_box_center_z_m=self.drop_box_center_z,
+                            min_lift_elevation_m=(
+                                self.cube_verification_min_lift_elevation
+                            ),
+                            transport_tcp_tolerance_m=(
+                                self.cube_verification_transport_tcp_tolerance
+                            ),
+                            drop_xy_tolerance_m=(
+                                self.cube_verification_drop_xy_tolerance
+                            ),
+                            drop_z_tolerance_m=(
+                                self.cube_verification_drop_z_tolerance
+                            ),
+                            min_stable_duration_s=(
+                                self.cube_verification_min_stable_duration
+                            ),
+                            max_stable_displacement_m=(
+                                self.cube_verification_max_stable_displacement
+                            ),
+                            require_live_pose_source=(
+                                self.cube_verification_require_live_pose
+                            ),
+                        )
+                    )
                 else:
                     self.target_position = (
                         self.initial_position
@@ -2307,6 +2692,10 @@ class CartesianPositionTest(Node):
                     now_simulated=self.control_start_sim_seconds,
                 )
                 initial_error = self._task_error(state)
+                self._record_cube_verification_sample(
+                    simulated_seconds=timing.simulated_seconds,
+                    state=state,
+                )
                 self._record_trace(
                     timing=timing,
                     error=initial_error,
@@ -2334,6 +2723,10 @@ class CartesianPositionTest(Node):
             )
             model_positions = self._model_positions()
             state = self._evaluate_kinematics(model_positions)
+            self._record_cube_verification_sample(
+                simulated_seconds=timing.simulated_seconds,
+                state=state,
+            )
             self._publish_scene_obstacles()
             self_collision_cbf = self._evaluate_self_collision_cbf(
                 model_positions
@@ -2344,7 +2737,8 @@ class CartesianPositionTest(Node):
             drop_box_cbf = self._evaluate_drop_box_distance(model_positions)
             error = self._task_error(state)
             error_norm = float(np.linalg.norm(error))
-            if error_norm <= self.position_tolerance:
+            active_tolerance = self._active_waypoint_tolerance()
+            if error_norm <= active_tolerance:
                 self.phase = Phase.HOLDING
                 self.phase_start_monotonic = now
                 self.phase_start_sim_seconds = now_simulated
@@ -2366,6 +2760,7 @@ class CartesianPositionTest(Node):
                 )
                 self.get_logger().info(
                     f"Tolerancia atingida: erro_tarefa={error_norm:.6f}; "
+                    f"tol={active_tolerance:.4f}; "
                     f"t_sim={timing.simulated_seconds:.3f} s; "
                     f"t_real={timing.wall_seconds:.3f} s; validando parada."
                 )
@@ -2415,6 +2810,7 @@ class CartesianPositionTest(Node):
                 "gains": self._task_gains(),
                 "damping": self.damping,
                 "max_cartesian_speed": self.max_cartesian_speed,
+                "max_angular_speed": self.max_angular_speed,
                 "max_abs_joint_velocity": self.max_abs_joint_velocity,
             }
             if self.controller_mode == "qp":
@@ -2590,6 +2986,10 @@ class CartesianPositionTest(Node):
                 now_simulated=now_simulated,
             )
             state = self._evaluate_kinematics()
+            self._record_cube_verification_sample(
+                simulated_seconds=timing.simulated_seconds,
+                state=state,
+            )
             error = self._task_error(state)
             error_norm = float(np.linalg.norm(error))
             if timing.wall_limit_reached:
@@ -2597,7 +2997,10 @@ class CartesianPositionTest(Node):
                     "Tempo real maximo excedido durante a validacao da parada."
                 )
                 return
-            if error_norm > 2.0 * self.position_tolerance:
+            active_tolerance = self._active_waypoint_tolerance()
+            active_hold_abort_tolerance = self._active_hold_abort_tolerance()
+            active_hold_duration = self._active_waypoint_hold_duration()
+            if error_norm > active_hold_abort_tolerance:
                 self._record_trace(
                     timing=timing,
                     error=error,
@@ -2608,15 +3011,19 @@ class CartesianPositionTest(Node):
                 )
                 self.request_abort("Erro cresceu durante a validacao da parada.")
                 return
-            hold_timing = evaluate_control_timing(
-                start_simulated=self.phase_start_sim_seconds,
-                current_simulated=now_simulated,
-                start_wall=self.phase_start_monotonic,
-                current_wall=now,
-                max_simulated=self.success_hold_duration,
-                max_wall=self.max_wall_control_duration,
-            )
-            if hold_timing.simulated_limit_reached:
+            if active_hold_duration == 0.0:
+                hold_reached = True
+            else:
+                hold_timing = evaluate_control_timing(
+                    start_simulated=self.phase_start_sim_seconds,
+                    current_simulated=now_simulated,
+                    start_wall=self.phase_start_monotonic,
+                    current_wall=now,
+                    max_simulated=active_hold_duration,
+                    max_wall=self.max_wall_control_duration,
+                )
+                hold_reached = hold_timing.simulated_limit_reached
+            if hold_reached:
                 if self.task_type == "manipulation":
                     if self.waypoint_index == 0:
                         self._set_gripper_width(self.gripper_grasp_width)
@@ -2631,6 +3038,8 @@ class CartesianPositionTest(Node):
                         "simulated_seconds": timing.simulated_seconds,
                         "wall_seconds": timing.wall_seconds,
                         "error_norm_task": error_norm,
+                        "tolerance_m": active_tolerance,
+                        "hold_duration_s": active_hold_duration,
                     }
                 )
                 if self.waypoint_index + 1 < len(self.waypoint_offsets):

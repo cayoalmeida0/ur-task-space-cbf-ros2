@@ -20,11 +20,28 @@ cartesian_position_test:
     trajectory_profile: simple
     target_offset: [0.0, 0.0, 0.01]
     position_gains: [1.0, 1.0, 1.0]
+    # Opt-in: ganhos de posicao para trajectory_profile=challenging ou
+    # task_type=manipulation. [0.0, 0.0, 0.0] preserva position_gains.
+    challenging_position_gains: [0.0, 0.0, 0.0]
     # position_vertical controla posicao e inclinacao, mantendo yaw livre.
     # vertical_yaw fixa o yaw escolhido para alinhar a pega; pose usa o
     # Jacobiano geometrico completo [v; omega].
     task_control_mode: pose
     orientation_gains: [0.5, 0.5, 0.5]
+    # Opt-in: ganhos angulares para challenging/manipulation ([0, 0, 0] herda
+    # orientation_gains) ou acoplamento proporcional aos ganhos de posicao.
+    challenging_orientation_gains: [0.0, 0.0, 0.0]
+    couple_orientation_gains_to_position: false
+    # Opt-in: limite angular separado (rad/s) na saturacao [v; omega].
+    # 0.0 preserva a saturacao combinada original em max_cartesian_speed.
+    max_angular_speed: 0.0
+    # Opt-in: metrica de erro angular ('vee' preserva 0.5*vee(Rd*R^T-R*Rd^T);
+    # 'log' usa log(Rd*R^T)^v em SO(3) evitando singularidade antipodal a 180 deg).
+    orientation_error_mode: vee
+    # Opt-in: para garras paralelas simetricas (RG2/RG6), escolhe entre
+    # manipulation_grasp_yaw e yaw+pi a orientacao com menor distancia geodesica
+    # a partir da pose inicial, evitando dobras antipodais de 180 deg.
+    grasp_yaw_symmetry_pi: false
     orientation_target_mode: initial
     target_orientation_rpy: [0.0, 0.0, 0.0]
     # Posicoes da cena Gazebo em base_link; o controlador converte para base.
@@ -58,6 +75,9 @@ cartesian_position_test:
     manipulation_home_mode: initial
     manipulation_home_position: [0.0, 0.0, 0.30]
     manipulation_home_height: 0.30
+    # Opt-in: orientacao no waypoint HOME ('target' preserva o padrao atual;
+    # 'initial' restaura a orientacao inicial; 'position_only' regula apenas posicao).
+    manipulation_home_orientation_mode: target
     # Pose de pega alinhada às faces do cubo axis-aligned.
     manipulation_grasp_yaw: 0.0
     gripper_open_width: 0.08
@@ -135,6 +155,18 @@ cartesian_position_test:
     # A caixa e destino da tarefa: a linha e diagnostica e nao entra no QP.
     drop_box_witness_mode: closest
     drop_box_witness_topic: /drop_box/witness_markers
+    # Opt-in: verificacao fisica do cubo pela pose observada
+    # (/model/manipulation_cube/pose). O bloco cube_verification e sempre
+    # gravado no JSON em tarefas de manipulacao; require_cube_verification=true
+    # reprova o ensaio caso a verificacao fisica falhe mesmo com sucesso cinematico.
+    require_cube_verification: false
+    cube_verification_min_lift_elevation: 0.010
+    cube_verification_transport_tcp_tolerance: 0.030
+    cube_verification_drop_xy_tolerance: 0.010
+    cube_verification_drop_z_tolerance: 0.010
+    cube_verification_min_stable_duration: 1.0
+    cube_verification_max_stable_displacement: 0.002
+    cube_verification_require_live_pose: true
     max_cartesian_speed: 0.01
     max_abs_joint_velocity: 0.10
     # Limites efetivos usados pelos perfis complex e challenging.
@@ -143,8 +175,14 @@ cartesian_position_test:
     complex_max_control_duration: 120.0
     complex_max_wall_control_duration: 600.0
     position_tolerance: 0.001
+    # Opt-in: tolerancia de transicao para waypoints intermediarios; o alvo
+    # final mantem position_tolerance. 0.0 herda position_tolerance.
+    intermediate_waypoint_tolerance: 0.0
     settle_duration: 0.5
     success_hold_duration: 0.5
+    # Opt-in: duracao do hold para waypoints intermediarios (>= 0.0 s).
+    # -1.0 herda success_hold_duration.
+    intermediate_hold_duration: -1.0
     zero_hold_duration: 0.5
     max_control_duration: 30.0
     max_wall_control_duration: 180.0

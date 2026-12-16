@@ -88,6 +88,40 @@ def limit_vector_norm(
     return vector * (max_norm / norm), True
 
 
+def limit_task_velocity(
+    values: Sequence[float],
+    max_linear_speed: float,
+    *,
+    max_angular_speed: float | None = None,
+) -> tuple[np.ndarray, bool]:
+    """Limita velocidade de tarefa com saturacao combinada (padrao) ou separada.
+
+    Quando ``max_angular_speed`` e ``None``, aplica ``limit_vector_norm`` sobre
+    todo o vetor (comportamento padrao preservado). Quando ``max_angular_speed``
+    e positivo e o vetor possui mais de tres componentes (ex.: ``[v; omega]``),
+    satura translacao (m/s) e rotacao (rad/s) independentemente.
+    """
+
+    if max_angular_speed is None:
+        return limit_vector_norm(values, max_linear_speed)
+    if not math.isfinite(max_angular_speed) or max_angular_speed <= 0.0:
+        raise NominalControlError(
+            "Limite angular deve ser finito e positivo."
+        )
+    vector = _finite_vector(values, "Vetor")
+    if vector.size <= 3:
+        return limit_vector_norm(vector, max_linear_speed)
+    linear, linear_saturated = limit_vector_norm(vector[:3], max_linear_speed)
+    angular, angular_saturated = limit_vector_norm(
+        vector[3:],
+        max_angular_speed,
+    )
+    return (
+        np.concatenate((linear, angular)),
+        bool(linear_saturated or angular_saturated),
+    )
+
+
 def damped_least_squares(
     jacobian: Sequence[Sequence[float]],
     task_velocity: Sequence[float],
@@ -141,6 +175,54 @@ def rotation_error(
     return 0.5 * np.array((skew[2, 1], skew[0, 2], skew[1, 0]), dtype=float)
 
 
+def rotation_error_log(
+    current_rotation: Sequence[Sequence[float]],
+    target_rotation: Sequence[Sequence[float]],
+) -> np.ndarray:
+    """Retorna o erro angular geodesico ``log(R_d R^T)^v = theta * u`` em SO(3).
+
+    Coincide localmente com ``rotation_error`` para angulos pequenos
+    (``theta u = sin(theta) u + O(theta^3)``), mas evita o desaparecimento
+    antipodal ``sin(pi) = 0`` proximo de 180 graus (por exemplo, ``yaw=+pi/2``
+    a partir da pose inicial horizontal da RG2).
+    """
+
+    current = np.asarray(current_rotation, dtype=float)
+    target = np.asarray(target_rotation, dtype=float)
+    if current.shape != (3, 3) or target.shape != (3, 3):
+        raise NominalControlError("Rotacoes devem ser matrizes 3x3.")
+    if not np.all(np.isfinite(current)) or not np.all(np.isfinite(target)):
+        raise NominalControlError("Rotacoes contem NaN ou infinito.")
+
+    relative = target @ current.T
+    cos_theta = 0.5 * (float(np.trace(relative)) - 1.0)
+    cos_theta = min(1.0, max(-1.0, cos_theta))
+    theta = math.acos(cos_theta)
+
+    skew = relative - relative.T
+    vee = 0.5 * np.array((skew[2, 1], skew[0, 2], skew[1, 0]), dtype=float)
+
+    if theta < 1e-6:
+        return vee
+
+    sin_theta = math.sin(theta)
+    if sin_theta > 1e-5:
+        return vee * (theta / sin_theta)
+
+    # Proximo de theta = pi, extrai o eixo de rotacao da coluna de maior norma
+    # de (R_rel + I) / 2, preservando sinal consistente com ``vee`` quando possivel.
+    sym = 0.5 * (relative + np.eye(3))
+    col_norms = np.linalg.norm(sym, axis=0)
+    best_col = int(np.argmax(col_norms))
+    if col_norms[best_col] > 1e-12:
+        axis = sym[:, best_col] / col_norms[best_col]
+    else:
+        axis = np.array((1.0, 0.0, 0.0), dtype=float)
+    if float(np.dot(axis, vee)) < 0.0:
+        axis = -axis
+    return axis * theta
+
+
 def saturate_joint_velocity(
     values: Sequence[float],
     max_abs_velocity: float | Sequence[float],
@@ -175,6 +257,7 @@ def compute_position_control(
     damping: float,
     max_cartesian_speed: float,
     max_abs_joint_velocity: float | Sequence[float],
+    max_angular_speed: float | None = None,
 ) -> PositionControlResult:
     """Calcula qdot nominal e o organiza na ordem exigida pelo controlador."""
 
@@ -202,9 +285,10 @@ def compute_position_control(
         raise NominalControlError("Ganhos devem ser finitos e positivos.")
 
     desired_cartesian = gain_vector * error_vector
-    cartesian_velocity, cartesian_saturated = limit_vector_norm(
+    cartesian_velocity, cartesian_saturated = limit_task_velocity(
         desired_cartesian,
         max_cartesian_speed,
+        max_angular_speed=max_angular_speed,
     )
     if task_jacobian is None:
         if translational_jacobian is None:

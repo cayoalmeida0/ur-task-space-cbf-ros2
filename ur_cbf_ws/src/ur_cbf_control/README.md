@@ -321,6 +321,108 @@ Esta revisao suporta o UR3e no adaptador UAIbot. Modelos adicionais devem declar
 sua fabrica e a ordem de juntas correspondente; a execucao e recusada se o modelo
 nao estiver implementado.
 
+## Matriz de cenarios de robustez
+
+O modulo Python puro `ur_cbf_control.scenario_matrix` (testavel sem ROS/Gazebo)
+gera uma grade deterministica de cenarios de manipulacao variando posicao do
+cubo (`x`, `y`), altura da mesa/cilindro (`cylinder_height`), yaw de pega
+(`manipulation_grasp_yaw`) e posicao de deposito (`drop_position`), alem de
+casos de borda do workspace. Cada cenario e validado antes de ser emitido:
+
+- cubo e deposito dentro de `workspace_bounds` com `workspace_safe_margin` (no
+  frame DH `base`, convertendo automaticamente `base_link` -> `base`);
+- cubo e deposito dentro da faixa radial alcancavel (`min_radial_distance` a
+  `max_radial_distance`) e separados entre si sem colisao mesa/caixa;
+- alturas coerentes (`cube_z = cylinder_height + cube_size/2`,
+  `manipulation_release_height` acima do topo da caixa de deposito e
+  `manipulation_home_height >= max(cube_z, manipulation_release_height)`).
+
+Combinacoes invalidas sao rejeitadas com `ScenarioValidationError`.
+
+Para listar ou inspecionar cenarios sem iniciar o ROS:
+
+```bash
+python3 -m ur_cbf_control.scenario_matrix --list
+python3 -m ur_cbf_control.scenario_matrix --scenario 0 --format json
+python3 -m ur_cbf_control.scenario_matrix --scenario 0 --format sim-args
+```
+
+Para executar um cenario da matriz por indice (0-based) ou por `scenario_id`
+com o launcher generico (sem alterar `manipulation_scenario_01/02/03`):
+
+```bash
+ros2 launch ur_cbf_control manipulation_matrix.launch.py scenario:=0
+ros2 launch ur_cbf_control manipulation_matrix.launch.py \
+  scenario:=manipulation_matrix_048_edge_xmin_h150_yawp000
+```
+
+## Perfil de velocidade e transicao (opt-in)
+
+Por padrao, `position_gains=[1.0, 1.0, 1.0]`, `position_tolerance=0.001 m`,
+`settle_duration=0.5 s` e `success_hold_duration=0.5 s` preservam integralmente
+o comportamento validado dos ensaios anteriores. Como `v = K_p e` com `K_p = 1`
+so satura o teto de `0.08 m/s` quando `||e|| > 0.08 m`, gerando uma cauda
+exponencial longa ate `1 mm` somada a holds de `0.5 s` em cada waypoint, o
+controlador oferece parametros opt-in (em `config/cartesian_position.yaml`,
+`cartesian_position.launch.py` e `manipulation_matrix.launch.py`):
+
+- `challenging_position_gains` (padrao `[0.0, 0.0, 0.0]`): quando configurado
+  com tres valores positivos (ex.: `[3.0, 3.0, 3.0]`), substitui
+  `position_gains` nos ensaios com `trajectory_profile:=challenging` ou
+  `task_type:=manipulation`, mantendo a saturacao em `complex_max_cartesian_speed`
+  e todas as CBFs ativas. `[0.0, 0.0, 0.0]` herda `position_gains`.
+- `intermediate_waypoint_tolerance` (padrao `0.0`): tolerancia de transicao
+  (em metros, `>= position_tolerance`) usada somente nos waypoints
+  intermediarios (ex.: `0.005 m`), incluindo o limiar de deriva em
+  `Phase.HOLDING` (`2 * tolerancia_ativa`). O alvo final preserva sempre
+  `position_tolerance`. `0.0` herda `position_tolerance`.
+- `intermediate_hold_duration` (padrao `-1.0`): duracao do hold (em segundos,
+  `>= 0.0`, aceitando `0.0` para transicao imediata ou valores reduzidos como
+  `0.15 s`) nos waypoints intermediarios. O alvo final mantem
+  `success_hold_duration`. `-1.0` herda `success_hold_duration`.
+- `success_hold_duration` (padrao `0.5`) e `settle_duration` (padrao `0.5`):
+  agora tambem expostos como launch arguments para ajuste de holds finais e
+  estabilizacao inicial.
+- `max_angular_speed` (padrao `0.0`): limite angular separado (rad/s) na
+  saturacao `[v; omega]` (`0.0` preserva saturacao combinada).
+- `manipulation_home_orientation_mode` (padrao `target`): seleciona `target`,
+  `initial` ou `position_only` no retorno ao HOME.
+- `orientation_error_mode` (padrao `vee`): seleciona `vee` ou `log` (mapa
+  logaritmico em SO(3)).
+- `grasp_yaw_symmetry_pi` (padrao `false`): para garras paralelas simetricas
+  de dois dedos (RG2/RG6), escolhe entre `manipulation_grasp_yaw` e `yaw + pi`
+  o ramo com menor distancia geodesica a partir da pose inicial (evitando a
+  dobra antipodal de ~180 deg em `yaw=+pi/2`).
+- `require_cube_verification` (padrao `false`): opt-in que valida o resultado
+  fisico da manipulacao pela pose observada do cubo (`/model/manipulation_cube/pose`
+  no Gazebo ou pose cinematica no harness headless) por meio de tres criterios
+  em `ur_cbf_control.cube_verification`:
+  1. `lifted_from_table` (elevacao >= `cube_verification_min_lift_elevation`,
+     padrao `0.010 m`, e saida horizontal do cilindro);
+  2. `tracked_tcp_during_transport` (distancia maxima TCP-cubo <=
+     `cube_verification_transport_tcp_tolerance`, padrao `0.030 m`);
+  3. `released_in_drop_box` (erro XY final <= `0.010 m`, contencao interna,
+     apoio na base da caixa e estabilidade >= `1.0 s` com deslocamento <= `0.002 m`).
+  O bloco `cube_verification` e sempre registrado no JSON experimental em tarefas
+  de manipulacao; quando `require_cube_verification:=true`, uma reprovacao fisica
+  falha o ensaio mesmo que os waypoints cinematicos tenham convergido.
+
+Todos os parametros configurados e efetivos (incluindo o bloco
+`parameters.velocity_profile`, `tolerance_m` e `hold_duration_s` em
+`trajectory.arrivals`) sao gravados no JSON experimental para reprodutibilidade.
+
+Exemplo de ativacao opt-in em um cenario da matriz:
+
+```bash
+ros2 launch ur_cbf_control manipulation_matrix.launch.py \
+  scenario:=0 \
+  challenging_position_gains:="[3.0, 3.0, 3.0]" \
+  intermediate_waypoint_tolerance:=0.005 \
+  intermediate_hold_duration:=0.15 \
+  success_hold_duration:=0.25 \
+  settle_duration:=0.25
+```
+
 ## Referencias metodologicas
 
 - WAMPLER, C. W. *Manipulator inverse kinematic solutions based on vector

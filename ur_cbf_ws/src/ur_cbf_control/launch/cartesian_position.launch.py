@@ -66,6 +66,9 @@ def launch_setup(context):
                         LaunchConfiguration("manipulation_home_height"),
                         value_type=float,
                     ),
+                    "manipulation_home_orientation_mode": LaunchConfiguration(
+                        "manipulation_home_orientation_mode"
+                    ),
                     "cylinder_position": LaunchConfiguration(
                         "cylinder_position"
                     ),
@@ -94,6 +97,50 @@ def launch_setup(context):
                     ),
                     "trajectory_profile": LaunchConfiguration(
                         "trajectory_profile"
+                    ),
+                    "position_gains": LaunchConfiguration("position_gains"),
+                    "challenging_position_gains": LaunchConfiguration(
+                        "challenging_position_gains"
+                    ),
+                    "challenging_orientation_gains": LaunchConfiguration(
+                        "challenging_orientation_gains"
+                    ),
+                    "couple_orientation_gains_to_position": ParameterValue(
+                        LaunchConfiguration(
+                            "couple_orientation_gains_to_position"
+                        ),
+                        value_type=bool,
+                    ),
+                    "max_angular_speed": ParameterValue(
+                        LaunchConfiguration("max_angular_speed"),
+                        value_type=float,
+                    ),
+                    "orientation_error_mode": LaunchConfiguration(
+                        "orientation_error_mode"
+                    ),
+                    "grasp_yaw_symmetry_pi": ParameterValue(
+                        LaunchConfiguration("grasp_yaw_symmetry_pi"),
+                        value_type=bool,
+                    ),
+                    "position_tolerance": ParameterValue(
+                        LaunchConfiguration("position_tolerance"),
+                        value_type=float,
+                    ),
+                    "intermediate_waypoint_tolerance": ParameterValue(
+                        LaunchConfiguration("intermediate_waypoint_tolerance"),
+                        value_type=float,
+                    ),
+                    "settle_duration": ParameterValue(
+                        LaunchConfiguration("settle_duration"),
+                        value_type=float,
+                    ),
+                    "success_hold_duration": ParameterValue(
+                        LaunchConfiguration("success_hold_duration"),
+                        value_type=float,
+                    ),
+                    "intermediate_hold_duration": ParameterValue(
+                        LaunchConfiguration("intermediate_hold_duration"),
+                        value_type=float,
                     ),
                     "self_collision_cbf_mode": LaunchConfiguration(
                         "self_collision_cbf_mode"
@@ -172,6 +219,10 @@ def launch_setup(context):
                     "drop_box_witness_topic": LaunchConfiguration(
                         "drop_box_witness_topic"
                     ),
+                    "require_cube_verification": ParameterValue(
+                        LaunchConfiguration("require_cube_verification"),
+                        value_type=bool,
+                    ),
                     "max_control_duration": ParameterValue(
                         LaunchConfiguration("max_control_duration"),
                         value_type=float,
@@ -216,6 +267,93 @@ def generate_launch_description():
                 default_value="simple",
                 choices=["simple", "complex", "challenging"],
                 description="Seleciona regulacao simples ou trajetoria multi-waypoint.",
+            ),
+            DeclareLaunchArgument(
+                "position_gains",
+                default_value="[1.0, 1.0, 1.0]",
+                description="Ganhos proporcionais de posicao [kx, ky, kz].",
+            ),
+            DeclareLaunchArgument(
+                "challenging_position_gains",
+                default_value="[0.0, 0.0, 0.0]",
+                description=(
+                    "Opt-in: ganhos de posicao [kx, ky, kz] para perfil "
+                    "challenging/manipulacao; [0.0, 0.0, 0.0] herda position_gains."
+                ),
+            ),
+            DeclareLaunchArgument(
+                "challenging_orientation_gains",
+                default_value="[0.0, 0.0, 0.0]",
+                description=(
+                    "Opt-in: ganhos angulares [krx, kry, krz] para perfil "
+                    "challenging/manipulacao; [0.0, 0.0, 0.0] herda orientation_gains."
+                ),
+            ),
+            DeclareLaunchArgument(
+                "couple_orientation_gains_to_position",
+                default_value="false",
+                choices=["true", "false"],
+                description=(
+                    "Opt-in: escala orientation_gains proporcionalmente quando "
+                    "challenging_position_gains estiver ativo."
+                ),
+            ),
+            DeclareLaunchArgument(
+                "max_angular_speed",
+                default_value="0.0",
+                description=(
+                    "Opt-in: limite angular separado (rad/s) na saturacao [v; omega]; "
+                    "0.0 preserva saturacao combinada."
+                ),
+            ),
+            DeclareLaunchArgument(
+                "orientation_error_mode",
+                default_value="vee",
+                choices=["vee", "log"],
+                description=(
+                    "Opt-in: metrica de erro angular (vee preserva o padrao; "
+                    "log usa mapa logaritmico em SO(3) sem singularidade a 180 deg)."
+                ),
+            ),
+            DeclareLaunchArgument(
+                "grasp_yaw_symmetry_pi",
+                default_value="false",
+                choices=["true", "false"],
+                description=(
+                    "Opt-in: escolhe entre yaw e yaw+pi a orientacao vertical "
+                    "mais proxima da pose inicial (garras paralelas simetricas)."
+                ),
+            ),
+            DeclareLaunchArgument(
+                "position_tolerance",
+                default_value="0.001",
+                description="Tolerancia de convergencia no alvo final (m).",
+            ),
+            DeclareLaunchArgument(
+                "intermediate_waypoint_tolerance",
+                default_value="0.0",
+                description=(
+                    "Opt-in: tolerancia de transicao (m) para waypoints "
+                    "intermediarios; 0.0 herda position_tolerance."
+                ),
+            ),
+            DeclareLaunchArgument(
+                "settle_duration",
+                default_value="0.5",
+                description="Tempo de estabilizacao inicial (s).",
+            ),
+            DeclareLaunchArgument(
+                "success_hold_duration",
+                default_value="0.5",
+                description="Tempo de hold para validacao de parada no alvo final (s).",
+            ),
+            DeclareLaunchArgument(
+                "intermediate_hold_duration",
+                default_value="-1.0",
+                description=(
+                    "Opt-in: tempo de hold (s) para waypoints intermediarios "
+                    "(>= 0.0); -1.0 herda success_hold_duration."
+                ),
             ),
             DeclareLaunchArgument(
                 "task_type",
@@ -307,6 +445,15 @@ def generate_launch_description():
                 default_value="0.30",
                 description=(
                     "Altura maxima do HOME inicial; x/y permanecem na pose capturada."
+                ),
+            ),
+            DeclareLaunchArgument(
+                "manipulation_home_orientation_mode",
+                default_value="target",
+                choices=["target", "initial", "position_only"],
+                description=(
+                    "Opt-in: orientacao no waypoint HOME (target preserva o padrao; "
+                    "initial recupera orientacao inicial; position_only regula so posicao)."
                 ),
             ),
             DeclareLaunchArgument(
@@ -492,6 +639,15 @@ def generate_launch_description():
                 "drop_box_witness_topic",
                 default_value="/drop_box/witness_markers",
                 description="Topico do witness diagnostico da caixa.",
+            ),
+            DeclareLaunchArgument(
+                "require_cube_verification",
+                default_value="false",
+                choices=["true", "false"],
+                description=(
+                    "Opt-in: reprova ensaios de manipulacao se a verificacao "
+                    "fisica do cubo falhar mesmo com sucesso cinematico."
+                ),
             ),
             DeclareLaunchArgument(
                 "max_control_duration",

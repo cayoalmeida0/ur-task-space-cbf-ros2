@@ -29,6 +29,8 @@ setup(
             "ur_cbf_control.cartesian_position_test:main",
             "joint_velocity_pulse_test = "
             "ur_cbf_control.joint_velocity_pulse_test:main",
+            "manipulation_scenario_matrix = "
+            "ur_cbf_control.scenario_matrix:main",
         ],
     },
 )
