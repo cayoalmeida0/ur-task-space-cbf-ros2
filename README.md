@@ -54,8 +54,7 @@ real: velocidades articulares em
   `‖Δqdot‖/Δt`); validação no Gazebo seguindo
   [docs/ROTEIRO_VALIDACAO_GAZEBO.md](docs/ROTEIRO_VALIDACAO_GAZEBO.md).
   Resultados consolidados em
-  [docs/RESULTADOS_GAP_VS_EUCLIDIANO.md](docs/RESULTADOS_GAP_VS_EUCLIDIANO.md)
-  e [docs/PROXIMOS_PASSOS_E_PLOTS.md](docs/PROXIMOS_PASSOS_E_PLOTS.md).
+[docs/RESULTADOS_GAP_VS_EUCLIDIANO.md](docs/RESULTADOS_GAP_VS_EUCLIDIANO.md).
 
 ## Visão geral
 
@@ -363,9 +362,6 @@ Gazebo e os launches instalados.
 - [Preparação e segurança do robô real](docs/REAL_ROBOT.md)
 - [Resultados comparativos UAIbot: Smooth Distance (GAP) vs Euclidiano (10+3)](docs/RESULTADOS_GAP_VS_EUCLIDIANO.md)
 - [Roteiro de validação no Gazebo (UAIbot GAP e Euclidiano)](docs/ROTEIRO_VALIDACAO_GAZEBO.md)
-- [Benchmark de robustez e velocidade (10+3, histórico)](docs/ROBUSTEZ_VELOCIDADE_BENCHMARK.md)
-- [Distâncias diferenciáveis UAIbot — etapa 2 (histórico)](docs/DISTANCIAS_DIFERENCIAVEIS_ETAPA2.md)
-- [Próximos passos, plots e revisão do texto](docs/PROXIMOS_PASSOS_E_PLOTS.md)
 - [Controle DLS/QP, proteções e metodologia](ur_cbf_ws/src/ur_cbf_control/README.md)
 - [Como contribuir](CONTRIBUTING.md)
 - [Histórico técnico de versões](VERSIONS.md)
