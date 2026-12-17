@@ -10,11 +10,29 @@ from launch_ros.substitutions import FindPackageShare
 
 from ur_cbf_control.task_frames import SUPPORTED_ONROBOT_TYPES
 from ur_cbf_control.task_frames import get_task_frame_spec
+from ur_cbf_control.uaibot_distance_backend import (
+    DEFAULT_DISTANCE_BACKEND,
+    DEFAULT_UAIBOT_DISTANCE_MODE,
+    resolve_distance_backend,
+)
 
 
 def launch_setup(context):
     onrobot_type = LaunchConfiguration("onrobot_type").perform(context)
     get_task_frame_spec(onrobot_type)
+    distance_backend = LaunchConfiguration("distance_backend").perform(context)
+    resolve_distance_backend(
+        distance_backend,
+        LaunchConfiguration("cylinder_distance_backend").perform(context),
+    )
+    resolve_distance_backend(
+        distance_backend,
+        LaunchConfiguration("cube_distance_backend").perform(context),
+    )
+    resolve_distance_backend(
+        distance_backend,
+        LaunchConfiguration("drop_box_distance_backend").perform(context),
+    )
     config_file = PathJoinSubstitution(
         [FindPackageShare("ur_cbf_control"), "config", "cartesian_position.yaml"]
     )
@@ -674,39 +692,35 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "distance_backend",
-                default_value="analytic",
-                choices=["analytic", "uaibot"],
+                default_value=DEFAULT_DISTANCE_BACKEND,
                 description=(
-                    "Opt-in: backend de distancia das CBFs de obstaculos "
-                    "(analytic preserva o padrao; uaibot usa distancias "
-                    "diferenciaveis UAIbot)."
+                    "Backend de distancia das CBFs (exclusivamente 'uaibot'; "
+                    "'analytic' foi removido). Use uaibot_distance_h/eps para "
+                    "alternar GAP (h>0, eps>0) vs Euclidiano (h=0, eps=0)."
                 ),
             ),
             DeclareLaunchArgument(
                 "cylinder_distance_backend",
                 default_value="",
-                choices=["", "analytic", "uaibot"],
-                description="Sobrescrita opcional do backend de distancia da mesa.",
+                description="Sobrescrita opcional do backend da mesa ('' ou 'uaibot').",
             ),
             DeclareLaunchArgument(
                 "cube_distance_backend",
                 default_value="",
-                choices=["", "analytic", "uaibot"],
-                description="Sobrescrita opcional do backend de distancia do cubo.",
+                description="Sobrescrita opcional do backend do cubo ('' ou 'uaibot').",
             ),
             DeclareLaunchArgument(
                 "drop_box_distance_backend",
                 default_value="",
-                choices=["", "analytic", "uaibot"],
-                description="Sobrescrita opcional do backend de distancia da caixa.",
+                description="Sobrescrita opcional do backend da caixa ('' ou 'uaibot').",
             ),
             DeclareLaunchArgument(
                 "self_collision_distance_mode",
-                default_value="python",
-                choices=["python", "auto", "c++"],
+                default_value=DEFAULT_UAIBOT_DISTANCE_MODE,
+                choices=["auto", "c++", "python"],
                 description=(
-                    "Opt-in: modo da autocolisao UAIbot (python preserva o legado; "
-                    "auto/c++ usa cache compartilhado C++)."
+                    "Modo da autocolisao UAIbot no cache compartilhado "
+                    "(auto/c++ usa C++ com uaibot_distance_h/eps; python usa Euclidiano)."
                 ),
             ),
             DeclareLaunchArgument(

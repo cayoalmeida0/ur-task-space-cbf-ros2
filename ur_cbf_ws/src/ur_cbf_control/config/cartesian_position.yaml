@@ -155,16 +155,16 @@ cartesian_position_test:
     # A caixa e destino da tarefa: a linha e diagnostica e nao entra no QP.
     drop_box_witness_mode: closest
     drop_box_witness_topic: /drop_box/witness_markers
-    # Opt-in: backend de distancia diferenciavel UAIbot para as CBFs de
-    # obstaculos (analytic preserva o comportamento atual validado; uaibot usa
-    # Utils.compute_dist com cache compartilhado e warm-start).
-    distance_backend: analytic
+    # Backend padrao e exclusivo de distancias diferenciaveis UAIbot para todas
+    # as CBFs (primitivas exatas com cache compartilhado e warm-start).
+    # Comparativo Smooth Distance: GAP (h=0.001, eps=0.0005) vs Euclidiano (h=0.0, eps=0.0).
+    distance_backend: uaibot
     cylinder_distance_backend: ""
     cube_distance_backend: ""
     drop_box_distance_backend: ""
-    # Opt-in: modo da autocolisao (python preserva o legado; auto/c++ usa cache
-    # compartilhado em C++ quando CPP_SO_FOUND=1).
-    self_collision_distance_mode: python
+    # Modo de avaliacao da autocolisao UAIbot (auto usa C++ compartilhado quando
+    # CPP_SO_FOUND=1; herda uaibot_distance_h/eps quando diferente de python).
+    self_collision_distance_mode: auto
     uaibot_distance_mode: auto
     uaibot_distance_h: 0.001
     uaibot_distance_eps: 0.0005

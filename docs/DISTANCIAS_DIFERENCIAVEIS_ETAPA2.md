@@ -1,5 +1,8 @@
 # Etapa 2 — Backend Opt-in de Distâncias Diferenciáveis UAIbot e Benchmark 10+3
 
+> [!NOTE]
+> **Documento histórico (etapa de transição):** registra a fase em que o backend UAIbot era opt-in e comparado contra o antigo backend analítico (esfera envolvente). A partir de 17/12/2026 o backend analítico foi permanentemente removido e o UAIbot com primitivas exatas passou a ser o backend padrão e exclusivo. Consulte [`docs/RESULTADOS_GAP_VS_EUCLIDIANO.md`](RESULTADOS_GAP_VS_EUCLIDIANO.md) para o comparativo atual entre Smooth Distance LIGADA (GAP `h=0,001 m, eps=0,0005 m`) e DESLIGADA (Euclidiano `h=0, eps=0`).
+
 - **Branch:** `feature/distancias-diferenciaveis`
 - **Marco funcional preservado:** `marco-funcional-gazebo-2026-12-17`
 - **Baseline analítico:** [`results/headless_curated_10plus3_final.json`](../results/headless_curated_10plus3_final.json) e [`results/headless_cube_verification_3plus2.json`](../results/headless_cube_verification_3plus2.json)

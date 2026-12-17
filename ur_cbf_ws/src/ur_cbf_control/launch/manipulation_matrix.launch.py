@@ -12,11 +12,29 @@ from launch_ros.substitutions import FindPackageShare
 
 from ur_cbf_control.scenario_matrix import select_scenario
 from ur_cbf_control.task_frames import SUPPORTED_ONROBOT_TYPES
+from ur_cbf_control.uaibot_distance_backend import (
+    DEFAULT_DISTANCE_BACKEND,
+    DEFAULT_UAIBOT_DISTANCE_MODE,
+    resolve_distance_backend,
+)
 
 
 def launch_setup(context):
     selector = LaunchConfiguration("scenario").perform(context)
     scenario = select_scenario(selector)
+    distance_backend = LaunchConfiguration("distance_backend").perform(context)
+    resolve_distance_backend(
+        distance_backend,
+        LaunchConfiguration("cylinder_distance_backend").perform(context),
+    )
+    resolve_distance_backend(
+        distance_backend,
+        LaunchConfiguration("cube_distance_backend").perform(context),
+    )
+    resolve_distance_backend(
+        distance_backend,
+        LaunchConfiguration("drop_box_distance_backend").perform(context),
+    )
 
     overrides = {
         "execute_test": LaunchConfiguration("execute_test").perform(context),
@@ -245,33 +263,32 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "distance_backend",
-                default_value="analytic",
-                choices=["analytic", "uaibot"],
-                description="Opt-in: backend de distancia das CBFs (analytic ou uaibot).",
+                default_value=DEFAULT_DISTANCE_BACKEND,
+                description=(
+                    "Backend de distancia das CBFs (exclusivamente 'uaibot'; "
+                    "'analytic' foi removido)."
+                ),
             ),
             DeclareLaunchArgument(
                 "cylinder_distance_backend",
                 default_value="",
-                choices=["", "analytic", "uaibot"],
-                description="Sobrescrita opcional do backend da mesa.",
+                description="Sobrescrita opcional do backend da mesa ('' ou 'uaibot').",
             ),
             DeclareLaunchArgument(
                 "cube_distance_backend",
                 default_value="",
-                choices=["", "analytic", "uaibot"],
-                description="Sobrescrita opcional do backend do cubo.",
+                description="Sobrescrita opcional do backend do cubo ('' ou 'uaibot').",
             ),
             DeclareLaunchArgument(
                 "drop_box_distance_backend",
                 default_value="",
-                choices=["", "analytic", "uaibot"],
-                description="Sobrescrita opcional do backend da caixa.",
+                description="Sobrescrita opcional do backend da caixa ('' ou 'uaibot').",
             ),
             DeclareLaunchArgument(
                 "self_collision_distance_mode",
-                default_value="python",
-                choices=["python", "auto", "c++"],
-                description="Opt-in: modo da autocolisao UAIbot.",
+                default_value=DEFAULT_UAIBOT_DISTANCE_MODE,
+                choices=["auto", "c++", "python"],
+                description="Modo da autocolisao UAIbot no cache compartilhado.",
             ),
             DeclareLaunchArgument(
                 "uaibot_distance_mode",

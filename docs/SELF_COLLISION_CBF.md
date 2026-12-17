@@ -53,10 +53,13 @@ revisão não introduz variável de relaxação.
 
 O backend do projeto percorre objetos presos a elos separados por pelo menos um
 elo intermediário; pares adjacentes são excluídos, pois seus volumes se
-sobrepõem por construção. Para cada par, usa `UAIbot.Utils.compute_dist` em modo
-Python e monta o Jacobiano da distância a partir dos pontos testemunha e dos
-Jacobianos DH. Todos os pares são mantidos, sem limiar de ativação, para não
-alterar silenciosamente o conjunto de segurança entre amostras.
+sobrepõem por construção. Para cada par, usa `UAIbot.Utils.compute_dist` por
+meio do cache compartilhado `UaibotCollisionSceneCache` (padrão `auto`, C++ com
+warm-start e parâmetros `uaibot_distance_h`/`uaibot_distance_eps` para GAP ou
+Euclidiano; modo `python` disponível como fallback Euclidiano) e monta o
+Jacobiano da distância a partir dos pontos testemunha e dos Jacobianos DH.
+Todos os pares são mantidos, sem limiar de ativação, para não alterar
+silenciosamente o conjunto de segurança entre amostras.
 
 Esse avaliador substitui somente o invólucro `Robot.compute_dist_auto` do UAIbot
 1.2.7. Nessa revisão, `Utils.compute_dist` documenta e retorna quatro valores,

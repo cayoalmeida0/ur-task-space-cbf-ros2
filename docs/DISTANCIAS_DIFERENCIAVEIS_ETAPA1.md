@@ -1,5 +1,8 @@
 # Etapa 1 — Investigação de Viabilidade: Distâncias Diferenciáveis UAIbot em Todas as CBFs
 
+> [!NOTE]
+> **Documento histórico (etapa de transição):** registra o estudo de viabilidade que fundamentou a migração do antigo backend analítico (esfera envolvente) para o UAIbot. A partir de 17/12/2026 o backend analítico foi permanentemente removido e o UAIbot com primitivas exatas tornou-se o backend padrão e exclusivo. Consulte [`docs/RESULTADOS_GAP_VS_EUCLIDIANO.md`](RESULTADOS_GAP_VS_EUCLIDIANO.md) para o comparativo atual (GAP vs Euclidiano).
+
 - **Branch:** `feature/distancias-diferenciaveis`
 - **Marco funcional preservado:** tag/branch `marco-funcional-gazebo-2026-12-17`
 - **Biblioteca avaliada:** `uaibot==1.2.7` (`CPP_SO_FOUND=1`), Python 3.12.3, OSQP 1.1.3

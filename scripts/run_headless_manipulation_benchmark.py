@@ -55,6 +55,11 @@ from ur_cbf_control.scenario_matrix import (
     generate_scenario_matrix,
     get_vertical_reach_geometry,
 )
+from ur_cbf_control.uaibot_distance_backend import (
+    DEFAULT_DISTANCE_BACKEND,
+    UaibotDistanceBackendError,
+    resolve_distance_backend,
+)
 
 
 def _fmt_opt(value: float | None, fmt: str = ".4f") -> str:
@@ -69,7 +74,7 @@ def _print_table(title: str, results: Sequence[dict[str, Any]]) -> None:
         f"{'scenario_id':46s} {'gain':>4s} {'ok':>4s} {'cube':>4s} {'wp':>3s} "
         f"{'t_sim':>7s} {'e_cube':>7s} {'e_drop':>7s} {'e_home':>7s} "
         f"{'h_sc':>8s} {'h_ws':>8s} {'h_cyl':>8s} {'h_cube':>8s} "
-        f"{'qp_err':>6s} {'jsat%':>6s} {'ori_tr':>7s}"
+        f"{'qp_err':>6s} {'jsat%':>6s} {'reg':>7s} {'ori_tr':>7s}"
     )
     print(header)
     print("-" * len(header))
@@ -79,6 +84,7 @@ def _print_table(title: str, results: Sequence[dict[str, Any]]) -> None:
         qp = item["qp"]
         jsat = item["joint_saturation"]
         ori = item["orientation_error"]
+        reg = item.get("command_regularity") or {}
         cv = item.get("cube_verification")
         cv_tag = "-" if cv is None else ("PASS" if cv.get("passed") else "FAIL")
         print(
@@ -97,6 +103,7 @@ def _print_table(title: str, results: Sequence[dict[str, Any]]) -> None:
             f"{_fmt_opt(cbf['cube']['h_min_m'], '.4f'):>8s} "
             f"{qp['infeasible_or_error_count']:6d} "
             f"{100.0 * jsat['saturated_fraction']:6.1f} "
+            f"{_fmt_opt(reg.get('mean_dqdot_dt_rad_s2'), '.3f'):>7s} "
             f"{_fmt_opt(ori['max_after_cube_deg'], '.2f'):>7s}"
         )
         if not item["success"] and item.get("abort_reason"):
@@ -213,33 +220,32 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--distance-backend",
-        choices=("analytic", "uaibot"),
         default=None,
-        help="Opt-in: backend global de distancia das CBFs (padrao YAML: analytic).",
+        help=(
+            "Backend global de distancia das CBFs (exclusivamente 'uaibot'; "
+            "'analytic' foi removido). Padrao YAML: uaibot."
+        ),
     )
     parser.add_argument(
         "--cylinder-distance-backend",
-        choices=("analytic", "uaibot"),
         default=None,
-        help="Sobrescrita opcional do backend de distancia da mesa.",
+        help="Sobrescrita opcional do backend da mesa ('' ou 'uaibot').",
     )
     parser.add_argument(
         "--cube-distance-backend",
-        choices=("analytic", "uaibot"),
         default=None,
-        help="Sobrescrita opcional do backend de distancia do cubo.",
+        help="Sobrescrita opcional do backend do cubo ('' ou 'uaibot').",
     )
     parser.add_argument(
         "--drop-box-distance-backend",
-        choices=("analytic", "uaibot"),
         default=None,
-        help="Sobrescrita opcional do backend de distancia da caixa.",
+        help="Sobrescrita opcional do backend da caixa ('' ou 'uaibot').",
     )
     parser.add_argument(
         "--self-collision-distance-mode",
-        choices=("python", "auto", "c++"),
+        choices=("auto", "c++", "python"),
         default=None,
-        help="Opt-in: modo da autocolisao UAIbot (padrao YAML: python).",
+        help="Modo da autocolisao UAIbot no cache compartilhado (padrao YAML: auto).",
     )
     parser.add_argument(
         "--uaibot-distance-mode",
@@ -304,6 +310,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     wall_t0 = time.perf_counter()
     defaults = load_cartesian_position_defaults(DEFAULT_YAML_PATH)
+
+    try:
+        effective_global_backend = resolve_distance_backend(
+            str(defaults.get("distance_backend", DEFAULT_DISTANCE_BACKEND))
+            if args.distance_backend is None
+            else str(args.distance_backend)
+        )
+        for override_val in (
+            args.cylinder_distance_backend,
+            args.cube_distance_backend,
+            args.drop_box_distance_backend,
+        ):
+            if override_val is not None:
+                resolve_distance_backend(effective_global_backend, str(override_val))
+    except UaibotDistanceBackendError as error:
+        raise SystemExit(f"Erro: {error}") from error
 
     try:
         import uaibot as ub

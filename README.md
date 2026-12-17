@@ -23,31 +23,39 @@ real: velocidades articulares em
 
 ## Estado atual — dez/2026
 
+- **Backend exclusivo UAIbot com primitivas exatas:** todas as CBFs
+  geométricas (autocolisão, mesa cilíndrica, cubo orientado e diagnóstico da
+  caixa) utilizam exclusivamente o backend UAIbot (`distance_backend:=uaibot`,
+  padrão) sobre as 19 primitivas exatas (`Ball`, `Cylinder`, `Box`) com cache
+  compartilhado de frames DH/Jacobianos e warm-start. O antigo backend
+  analítico por esfera envolvente foi removido (solicitar
+  `distance_backend:=analytic` gera erro explícito).
+- **Comparativo Smooth Distance (GAP vs Euclidiano):** controlado diretamente
+  pelos parâmetros `uaibot_distance_h` e `uaibot_distance_eps` (com
+  `uaibot_distance_mode:=auto`, C++ quando disponível):
+  - **Smooth Distance LIGADA (GAP, padrão):** `uaibot_distance_h:=0.001`,
+    `uaibot_distance_eps:=0.0005` m;
+  - **Smooth Distance DESLIGADA (Euclidiano exato):** `uaibot_distance_h:=0.0`,
+    `uaibot_distance_eps:=0.0`.
 - **Conjunto 10+3 validado:** 10 cenários robustos de manipulação (10/10
-  headless, tempo médio ≈33,7 s) e 3 cenários extremos onde as CBFs impedem a
-  tarefa com segurança (fronteira do workspace, mesa alta/alcance e mesa alta
-  interna). Representantes validados no Gazebo com verificação física do cubo
-  (captura, transporte e depósito submilimétrico).
-- **Distâncias diferenciáveis em todas as CBFs (opt-in):**
-  `distance_backend:=analytic|uaibot` (padrão `analytic`, comportamento
-  anterior preservado), com sobrescritas por CBF e parâmetros GAP
-  (`uaibot_distance_h`, `uaibot_distance_eps`). Com o backend UAIbot, o
-  cenário extremo interno deixa de ser inviável na largada e passa a equilíbrio
-  seguro; custo medido do ciclo das 4 CBFs ≈10,1–10,6 ms (orçamento de 20 ms a
-  50 Hz, microbenchmark).
+  convergência cinemática headless, `0` erros de QP) e 3 cenários extremos onde
+  as CBFs impedem a tarefa com segurança (fronteira do workspace, mesa
+  alta/alcance e mesa alta interna — viável desde `t = 0` com geometria exata
+  UAIbot). Custo medido do ciclo das 4 CBFs ≈10,1–10,6 ms (orçamento de 20 ms a
+  50 Hz).
 - **Branches:** `feature/cbf-formulation` (base), `feature/robustez-velocidade`
   (robustez/velocidade + verificação do cubo),
-  `feature/distancias-diferenciaveis` (backend UAIbot) e marco funcional
-  `marco-funcional-gazebo-2026-12-17` para retorno seguro.
+  `feature/distancias-diferenciaveis` (UAIbot padrão, GAP vs Euclidiano) e
+  marco funcional `marco-funcional-gazebo-2026-12-17` preservado para retorno
+  seguro.
 - **Reproduzir:** benchmark headless com
-  `scripts/run_headless_manipulation_benchmark.py` (escrita incremental e
-  `--resume`); validação no Gazebo seguindo
+  `scripts/run_headless_manipulation_benchmark.py` (escrita incremental,
+  `--resume`, `--record-timeseries` e métrica de regularidade
+  `‖Δqdot‖/Δt`); validação no Gazebo seguindo
   [docs/ROTEIRO_VALIDACAO_GAZEBO.md](docs/ROTEIRO_VALIDACAO_GAZEBO.md).
-  Resultados e próximos passos em
-  [docs/ROBUSTEZ_VELOCIDADE_BENCHMARK.md](docs/ROBUSTEZ_VELOCIDADE_BENCHMARK.md),
-  [docs/DISTANCIAS_DIFERENCIAVEIS_ETAPA2.md](docs/DISTANCIAS_DIFERENCIAVEIS_ETAPA2.md)
-  e [docs/PROXIMOS_PASSOS_E_PLOTS.md](docs/PROXIMOS_PASSOS_E_PLOTS.md)
-  (figuras em `docs/figuras/`).
+  Resultados consolidados em
+  [docs/RESULTADOS_GAP_VS_EUCLIDIANO.md](docs/RESULTADOS_GAP_VS_EUCLIDIANO.md)
+  e [docs/PROXIMOS_PASSOS_E_PLOTS.md](docs/PROXIMOS_PASSOS_E_PLOTS.md).
 
 ## Visão geral
 
@@ -353,9 +361,10 @@ Gazebo e os launches instalados.
 - [Simulação, gripper, volumes visuais e ensaios](docs/SIMULATION.md)
 - [Formulação e escopo da CBF de autocolisão](docs/SELF_COLLISION_CBF.md)
 - [Preparação e segurança do robô real](docs/REAL_ROBOT.md)
-- [Benchmark de robustez e velocidade (10+3)](docs/ROBUSTEZ_VELOCIDADE_BENCHMARK.md)
-- [Distâncias diferenciáveis UAIbot — etapas 1 e 2](docs/DISTANCIAS_DIFERENCIAVEIS_ETAPA2.md)
-- [Roteiro de validação no Gazebo](docs/ROTEIRO_VALIDACAO_GAZEBO.md)
+- [Resultados comparativos UAIbot: Smooth Distance (GAP) vs Euclidiano (10+3)](docs/RESULTADOS_GAP_VS_EUCLIDIANO.md)
+- [Roteiro de validação no Gazebo (UAIbot GAP e Euclidiano)](docs/ROTEIRO_VALIDACAO_GAZEBO.md)
+- [Benchmark de robustez e velocidade (10+3, histórico)](docs/ROBUSTEZ_VELOCIDADE_BENCHMARK.md)
+- [Distâncias diferenciáveis UAIbot — etapa 2 (histórico)](docs/DISTANCIAS_DIFERENCIAVEIS_ETAPA2.md)
 - [Próximos passos, plots e revisão do texto](docs/PROXIMOS_PASSOS_E_PLOTS.md)
 - [Controle DLS/QP, proteções e metodologia](ur_cbf_ws/src/ur_cbf_control/README.md)
 - [Como contribuir](CONTRIBUTING.md)

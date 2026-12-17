@@ -121,8 +121,10 @@ restrição. Ele registra, porém, `sigma_min(J)`, o número de condição e o �
 de Yoshikawa do Jacobiano da tarefa efetivamente controlada. O resumo fica em
 `metrics.manipulability` e cada amostra contém o campo `manipulability`.
 
-O cilindro da mesa é modelado como obstáculo vertical finito. Cada primitiva de
-colisão do UR3e/RG2 é envolvida por uma esfera conservadora e a CBF impõe
+O cilindro da mesa é modelado como obstáculo vertical finito (`uaibot.Cylinder`).
+As distâncias entre as 19 primitivas geométricas exatas do UR3e/RG2 (`Ball`,
+`Cylinder` e `Box`) e o cilindro da mesa são avaliadas pelo backend UAIbot
+(`Utils.compute_dist` com cache compartilhado e warm-start) e alimentam a CBF
 `J_d qdot >= -gamma (d-d_safe)`. Use `cylinder_cbf_mode:=monitor` para observar
 as distâncias e `enforce` para incluir as restrições no OSQP. Os parâmetros
 `cylinder_position`, `cylinder_radius` e `cylinder_height` usam o mesmo frame
@@ -133,14 +135,13 @@ laterais da RG2 também são atualizados com a largura comandada pela cadeia
 cinemática das juntas físicas, portanto o obstáculo considera corretamente o
 estado aberto antes da pega e fechado depois dela.
 
-O cubo da tarefa usa a mesma aproximação diferencial, mas com uma caixa
-axis-aligned de dimensões `cube_size` no frame DH `base`. A distância assinada é
-a distância à superfície da caixa menos o raio da esfera envolvente de cada
-primitiva do robô. Use `cube_cbf_mode:=monitor` para registrar a aproximação e
-`cube_cbf_mode:=enforce` para inserir as restrições no OSQP. A caixa física e a
-margem adicional `cube_safe_distance` aparecem no RViz em
-`/cube_collision/obstacle_marker`; os witness points são publicados em
-`/cube_collision/witness_markers`.
+O cubo da tarefa utiliza o mesmo backend UAIbot, modelado como uma caixa
+orientada (`uaibot.Box`) de dimensões `cube_size` no frame DH `base` (incluindo
+a orientação quaternária dinâmica publicada pelo Gazebo). Use
+`cube_cbf_mode:=monitor` para registrar a aproximação e `cube_cbf_mode:=enforce`
+para inserir as restrições no OSQP. A caixa física e a margem adicional
+`cube_safe_distance` aparecem no RViz em `/cube_collision/obstacle_marker`; os
+witness points são publicados em `/cube_collision/witness_markers`.
 
 O volume da mesa também é publicado no RViz em
 `/table_collision/obstacle_marker`; a caixa aberta de deposito aparece como
@@ -155,13 +156,14 @@ autocolisao em `/self_collision/witness_markers`, mesa em
 `/cylinder_collision/witness_markers`, cubo em
 `/cube_collision/witness_markers`, caixa em
 `/drop_box/witness_markers` e boundary em
-`/workspace/boundary_witness_markers`. Para obstáculos, cada linha liga a
-superficie da esfera que envolve a primitiva robótica à superfície física da
-mesa, do cubo ou da caixa. A boundary liga o proxy mais próximo à face física
-ativa do envelope. A margem de segurança permanece somente nas barreiras CBF;
-para workspace, o QP ainda atua sobre a posição do TCP. O log inclui o nome do
-proxy da boundary e sua distância assinada. A distância da caixa é
-monitor-only, publicada somente no waypoint de colocação, e não entra no QP.
+`/workspace/boundary_witness_markers`. Para autocolisao e obstaculos, cada linha
+liga os pontos testemunha reais calculados pelo UAIbot sobre a superficie exata
+da primitiva robotica e do obstaculo (mesa, cubo ou caixa). A boundary liga o
+proxy mais proximo a face fisica ativa do envelope. A margem de seguranca
+permanece somente nas barreiras CBF; para workspace, o QP ainda atua sobre a
+posicao do TCP. O log inclui o nome do proxy da boundary e sua distancia
+assinada. A distancia da caixa e monitor-only, publicada somente no waypoint de
+colocacao, e nao entra no QP.
 
 Por padrão, `link_5_obj_4` a `link_5_obj_7` — os quatro volumes móveis das
 falanges e pontas da RG2 — são os pares que podem ser excluídos da CBF do cubo.
@@ -406,18 +408,20 @@ controlador oferece parametros opt-in (em `config/cartesian_position.yaml`,
   O bloco `cube_verification` e sempre registrado no JSON experimental em tarefas
   de manipulacao; quando `require_cube_verification:=true`, uma reprovacao fisica
   falha o ensaio mesmo que os waypoints cinematicos tenham convergido.
-- `distance_backend` (padrao `analytic`, opcoes `analytic|uaibot`): seleciona o
-  backend de distancias das CBFs de obstaculos (mesa, cubo e caixa). O padrao
-  `analytic` preserva o comportamento validado; `uaibot` ativa distancias
-  diferenciaveis UAIbot (`Utils.compute_dist` com cache compartilhado de
-  `jac_geo` + primitivas sincronizadas com a largura da RG2 + warm-start).
-  Sobrescritas individuais opcionais: `cylinder_distance_backend`,
-  `cube_distance_backend` e `drop_box_distance_backend` (padrao `""` herda
-  `distance_backend`). Ajuste do backend UAIbot: `uaibot_distance_mode`
-  (`auto|c++|python`, padrao `auto`), `uaibot_distance_h` (padrao `0.001 m`),
-  `uaibot_distance_eps` (padrao `0.0005 m`), `uaibot_distance_tolerance`
-  (`0.0005 m`), `uaibot_distance_max_iterations` (`20`), alem de
-  `self_collision_distance_mode` (`python|auto|c++`, padrao `python`).
+- `distance_backend` (padrao e unico valor aceito: `uaibot`): seleciona o
+  backend exclusivo de distancias UAIbot (`Utils.compute_dist` sobre primitivas
+  exatas com cache compartilhado de `jac_geo`, primitivas sincronizadas com a
+  largura da RG2 e warm-start). O antigo backend `analytic` (esfera envolvente)
+  foi removido e solicita-lo produz erro explicito.
+  Parametros de controle de suavizacao (Smooth Distance GAP vs Euclidiano):
+  - `uaibot_distance_mode` (`auto|c++|python`, padrao `auto`): seleciona C++
+    quando `CPP_SO_FOUND=1` (ou fallback `python` Euclidiano).
+  - `uaibot_distance_h` (padrao `0.001 m`) e `uaibot_distance_eps` (padrao
+    `0.0005 m`): com `h > 0, eps > 0` ativa distancia diferenciavel suavizada
+    (GAP); com `h = 0.0, eps = 0.0` avalia distancia Euclidiana exata entre
+    primitivas.
+  - `uaibot_distance_tolerance` (`0.0005 m`), `uaibot_distance_max_iterations`
+    (`20`) e `self_collision_distance_mode` (`auto|c++|python`, padrao `auto`).
 
 Todos os parametros configurados e efetivos (incluindo o bloco
 `parameters.velocity_profile`, `tolerance_m` e `hold_duration_s` em

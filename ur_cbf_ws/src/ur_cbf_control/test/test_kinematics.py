@@ -144,11 +144,17 @@ class UaibotKinematicsTest(unittest.TestCase):
                 (0.0, 0.0, 0.0, 0.0),
                 tolerance=1e-3,
                 max_iterations=15,
+                distance_mode="python",
+                h=0.0,
+                eps=0.0,
             )
             adapter.evaluate_self_collision(
                 (0.0, 0.0, 0.0, 0.0),
                 tolerance=1e-3,
                 max_iterations=15,
+                distance_mode="python",
+                h=0.0,
+                eps=0.0,
             )
         validate_geometry.assert_called_once_with(robot)
         self.assertEqual(distances.count, 1)
@@ -157,6 +163,31 @@ class UaibotKinematicsTest(unittest.TestCase):
         self.assertEqual(FakeDistanceUtils.call_kwargs["mode"], "python")
         self.assertEqual(FakeDistanceUtils.call_kwargs["tol"], 1e-3)
         self.assertEqual(FakeDistanceUtils.call_kwargs["no_iter_max"], 15)
+
+    def test_evaluate_cylinder_and_box_reject_removed_analytic_backend(self):
+        adapter = UaibotKinematics(
+            robot=FakeRobot(joint_count=4),
+            model_joint_names=("j1", "j2", "j3", "j4"),
+            eef_offset_xyz=(0.0, 0.0, 0.0),
+            eef_offset_rpy=(0.0, 0.0, 0.0),
+            mode="python",
+            distance_utils=FakeDistanceUtils,
+        )
+        with self.assertRaisesRegex(KinematicsError, "removido"):
+            adapter.evaluate_cylinder_obstacle(
+                (0.0, 0.0, 0.0, 0.0),
+                center_xy=(0.2, 0.0),
+                radius=0.08,
+                height=0.15,
+                backend="analytic",
+            )
+        with self.assertRaisesRegex(KinematicsError, "removido"):
+            adapter.evaluate_box_obstacle(
+                (0.0, 0.0, 0.0, 0.0),
+                center=(0.2, 0.0, 0.17),
+                size=(0.04, 0.04, 0.04),
+                backend="analytic",
+            )
 
     def test_rejects_unexpected_uaibot_distance_return_contract(self):
         robot = FakeRobot(joint_count=3)

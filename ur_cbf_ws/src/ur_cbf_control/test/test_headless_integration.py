@@ -386,7 +386,7 @@ def test_benchmark_cli_incremental_atomic_writes_and_resume(tmp_path, monkeypatc
     assert len(executed_ids) == 3
 
 
-def test_extreme_initial_infeasible_serializes_strict_json_without_inf(tmp_path):
+def test_extreme_03_uaibot_starts_feasible_and_serializes_strict_json(tmp_path):
     pytest.importorskip("uaibot")
     from ur_cbf_control.scenario_matrix import build_extreme_cbf_scenarios
 
@@ -399,15 +399,26 @@ def test_extreme_initial_infeasible_serializes_strict_json_without_inf(tmp_path)
             manipulation_home_orientation_mode="position_only",
             orientation_error_mode="log",
             qp_time_limit=1.0,
+            max_control_duration=0.4,
         )
     )
-    assert result["success"] is False
-    assert result["qp"]["infeasible_or_error_count"] == 1
-    # Na configuracao inicial singular (elbow=0), condition_number deve ser None (nunca inf).
-    assert result["terminal_kinematics"]["manipulability"]["condition_number"] is None
+    assert result["distance_backend"]["global"] == "uaibot"
+    assert result["qp"]["infeasible_or_error_count"] == 0
+    assert result["control_steps"] == 20
+    assert result["cbf"]["cylinder"]["h_min_m"] > 0.0
     assert result["cube_verification"]["passed"] is False
     out = write_json_atomic(tmp_path / "ext3.json", result)
     assert out.exists()
+
+
+def test_benchmark_cli_rejects_removed_analytic_backend():
+    cli = _load_benchmark_cli_module()
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--suite", "originals", "--distance-backend", "analytic"])
+    assert "removido" in str(exc.value).lower()
+    with pytest.raises(SystemExit) as exc2:
+        cli.main(["--suite", "originals", "--cylinder-distance-backend", "analytic"])
+    assert "removido" in str(exc2.value).lower()
 
 
 def test_config_fingerprint_changes_with_require_cube_verification():

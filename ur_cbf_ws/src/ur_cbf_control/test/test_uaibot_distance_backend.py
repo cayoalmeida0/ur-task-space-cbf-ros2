@@ -1,4 +1,4 @@
-"""Testes unitarios do backend opt-in de distancias diferenciaveis UAIbot."""
+"""Testes unitarios do backend padrao de distancias diferenciaveis UAIbot."""
 
 from __future__ import annotations
 
@@ -13,14 +13,14 @@ from ur_cbf_control.box_obstacle_cbf import (
 from ur_cbf_control.collision_spheres import primitive_surface_signed_distance
 from ur_cbf_control.cylinder_obstacle_cbf import (
     CylinderObstacleDistances,
-    _signed_distance_and_gradient as cylinder_sdf,
     formulate_cylinder_obstacle_cbf,
 )
 from ur_cbf_control.headless_sim import (
     DEFAULT_INITIAL_JOINT_POSITIONS,
     load_cartesian_position_defaults,
+    summarize_batch,
 )
-from ur_cbf_control.kinematics import UaibotKinematics
+from ur_cbf_control.kinematics import KinematicsError, UaibotKinematics
 from ur_cbf_control.qp_control import BoxConstrainedQpSolver, QpControlError
 from ur_cbf_control.self_collision_cbf import (
     SelfCollisionDistances,
@@ -57,21 +57,39 @@ def _create_ur3e_rg2_kinematics() -> UaibotKinematics:
     )
 
 
+def _cylinder_surface_sdf(
+    point: np.ndarray,
+    *,
+    center_xy: np.ndarray,
+    radius: float,
+    z_min: float,
+    z_max: float,
+) -> float:
+    radial_gap = float(np.linalg.norm(point[:2] - center_xy)) - radius
+    axial_gap = max(z_min - float(point[2]), float(point[2]) - z_max)
+    if radial_gap >= 0.0 and axial_gap >= 0.0:
+        return math.hypot(radial_gap, axial_gap)
+    return max(radial_gap, axial_gap)
+
+
 def test_distance_backend_defaults_and_validation():
-    assert DEFAULT_DISTANCE_BACKEND == "analytic"
+    assert DEFAULT_DISTANCE_BACKEND == "uaibot"
     assert DEFAULT_UAIBOT_DISTANCE_MODE == "auto"
     assert DEFAULT_UAIBOT_DISTANCE_H == pytest.approx(0.001)
     assert DEFAULT_UAIBOT_DISTANCE_EPS == pytest.approx(0.0005)
 
-    assert resolve_distance_backend("analytic") == "analytic"
-    assert resolve_distance_backend("analytic", "") == "analytic"
-    assert resolve_distance_backend("analytic", "uaibot") == "uaibot"
-    assert resolve_distance_backend("uaibot", "analytic") == "analytic"
+    assert resolve_distance_backend("uaibot") == "uaibot"
+    assert resolve_distance_backend("uaibot", "") == "uaibot"
+    assert resolve_distance_backend("uaibot", "uaibot") == "uaibot"
 
+    with pytest.raises(UaibotDistanceBackendError, match="removido"):
+        resolve_distance_backend("analytic")
+    with pytest.raises(UaibotDistanceBackendError, match="removido"):
+        resolve_distance_backend("uaibot", "analytic")
     with pytest.raises(UaibotDistanceBackendError):
         resolve_distance_backend("invalid")
     with pytest.raises(UaibotDistanceBackendError):
-        resolve_distance_backend("analytic", "bad_override")
+        resolve_distance_backend("uaibot", "bad_override")
 
     assert resolve_uaibot_distance_mode("auto", cpp_available=True) == "c++"
     assert resolve_uaibot_distance_mode("auto", cpp_available=False) == "python"
@@ -100,19 +118,27 @@ def test_uaibot_evaluators_return_standard_structures_and_surface_parity():
     q = np.array([0.20, -1.35, 1.40, -1.60, -1.50, 0.25], dtype=float)
     eucl_cfg = UaibotDistanceConfig(mode="auto", h=0.0, eps=0.0, tolerance=1e-6, max_iterations=80)
 
+    # Backend analytic deve ser recusado com erro claro diretamente em kinematics.
+    with pytest.raises(KinematicsError, match="removido"):
+        kin.evaluate_cylinder_obstacle(
+            q, center_xy=[0.35, 0.0], radius=0.08, height=0.15, backend="analytic"
+        )
+    with pytest.raises(KinematicsError, match="removido"):
+        kin.evaluate_box_obstacle(
+            q, center=[0.35, 0.0, 0.17], size=[0.04, 0.04, 0.04], backend="analytic"
+        )
+
     cyl_dist = kin.evaluate_cylinder_obstacle(
         q,
         center_xy=[0.35, 0.0],
         radius=0.08,
         height=0.15,
-        backend="uaibot",
         uaibot_config=eucl_cfg,
     )
     box_dist = kin.evaluate_box_obstacle(
         q,
         center=[0.30, -0.18, 0.02],
         size=[0.08, 0.08, 0.04],
-        backend="uaibot",
         uaibot_config=eucl_cfg,
         cache_key="drop_box",
     )
@@ -124,7 +150,6 @@ def test_uaibot_evaluators_return_standard_structures_and_surface_parity():
         center=[0.35, 0.0, 0.17],
         size=[0.04, 0.04, 0.04],
         excluded_pair_labels=["link_5_obj_6", "link_5_obj_7"],
-        backend="uaibot",
         uaibot_config=eucl_cfg,
         orientation=quat,
         cache_key="cube",
@@ -159,7 +184,7 @@ def test_uaibot_evaluators_return_standard_structures_and_surface_parity():
                     primitive, world, cyl_dist.first_witness_points[idx]
                 )
             )
-            obs_sdf, _ = cylinder_sdf(
+            obs_sdf = _cylinder_surface_sdf(
                 cyl_dist.second_witness_points[idx],
                 center_xy=np.array((0.35, 0.0)),
                 radius=0.08,
@@ -322,7 +347,7 @@ def test_shared_scene_cache_calls_jac_geo_once_and_syncs_rg2_width():
         kin.robot.jac_geo = original_jac_geo
 
 
-def test_extreme_03_is_infeasible_with_analytic_and_feasible_with_uaibot():
+def test_extreme_03_is_feasible_in_both_uaibot_gap_and_euclidean():
     pytest.importorskip("uaibot")
     defaults = load_cartesian_position_defaults()
     kin = _create_ur3e_rg2_kinematics()
@@ -338,11 +363,6 @@ def test_extreme_03_is_infeasible_with_analytic_and_feasible_with_uaibot():
         time_limit=defaults["qp_time_limit"],
         polishing=defaults["qp_polishing"],
     )
-    cbf_self = formulate_self_collision_cbf(
-        kin.evaluate_self_collision(q0, tolerance=1e-3, max_iterations=20),
-        safe_distance=0.01,
-        gain=5.0,
-    )
     cbf_ws = formulate_workspace_boundary_cbf(
         state0.position,
         state0.translational_jacobian,
@@ -351,61 +371,49 @@ def test_extreme_03_is_infeasible_with_analytic_and_feasible_with_uaibot():
         gain=5.0,
     )
 
-    # Analitico: primal infeasible em t=0 (esfera envolvente em link_0_obj_0).
-    cbf_cyl_ana = formulate_cylinder_obstacle_cbf(
-        kin.evaluate_cylinder_obstacle(
-            q0, center_xy=[0.19, -0.08], radius=0.08, height=0.27, backend="analytic"
-        ),
-        safe_distance=0.01,
-        gain=5.0,
-    )
-    cbf_cube_ana = formulate_box_obstacle_cbf(
-        kin.evaluate_box_obstacle(
-            q0, center=[0.19, -0.08, 0.29], size=[0.04, 0.04, 0.04], backend="analytic"
-        ),
-        safe_distance=0.005,
-        gain=5.0,
-    )
-    assert cbf_cyl_ana.minimum_barrier < 0.0
-    with pytest.raises(QpControlError, match="primal infeasible"):
-        solver.solve(
+    for cfg in (
+        UaibotDistanceConfig(mode="auto", h=0.001, eps=0.0005),
+        UaibotDistanceConfig(mode="auto", h=0.0, eps=0.0),
+    ):
+        cbf_self = formulate_self_collision_cbf(
+            kin.evaluate_self_collision(
+                q0,
+                tolerance=cfg.tolerance,
+                max_iterations=cfg.max_iterations,
+                distance_mode=cfg.mode,
+                h=cfg.h,
+                eps=cfg.eps,
+            ),
+            safe_distance=0.01,
+            gain=5.0,
+        )
+        cbf_cyl_u = formulate_cylinder_obstacle_cbf(
+            kin.evaluate_cylinder_obstacle(
+                q0, center_xy=[0.19, -0.08], radius=0.08, height=0.27,
+                uaibot_config=cfg,
+            ),
+            safe_distance=0.01,
+            gain=5.0,
+        )
+        cbf_cube_u = formulate_box_obstacle_cbf(
+            kin.evaluate_box_obstacle(
+                q0, center=[0.19, -0.08, 0.29], size=[0.04, 0.04, 0.04],
+                uaibot_config=cfg, cache_key="cube",
+            ),
+            safe_distance=0.005,
+            gain=5.0,
+        )
+        assert cbf_cyl_u.minimum_barrier > 0.04
+        qdot, diag = solver.solve(
             jacobian=state0.geometric_jacobian,
             task_velocity=target_vel6,
             damping=defaults["damping"],
             max_abs_joint_velocity=defaults["complex_max_abs_joint_velocity"],
-            cbf_matrix=np.vstack((cbf_self.matrix, cbf_ws.matrix, cbf_cyl_ana.matrix, cbf_cube_ana.matrix)),
-            cbf_lower_bound=np.concatenate((cbf_self.lower_bound, cbf_ws.lower_bound, cbf_cyl_ana.lower_bound, cbf_cube_ana.lower_bound)),
+            cbf_matrix=np.vstack((cbf_self.matrix, cbf_ws.matrix, cbf_cyl_u.matrix, cbf_cube_u.matrix)),
+            cbf_lower_bound=np.concatenate((cbf_self.lower_bound, cbf_ws.lower_bound, cbf_cyl_u.lower_bound, cbf_cube_u.lower_bound)),
         )
-
-    # UAIbot GAP (1 mm; 0,5 mm): viavel em t=0 com folga positiva.
-    gap_cfg = UaibotDistanceConfig(mode="auto", h=0.001, eps=0.0005)
-    cbf_cyl_u = formulate_cylinder_obstacle_cbf(
-        kin.evaluate_cylinder_obstacle(
-            q0, center_xy=[0.19, -0.08], radius=0.08, height=0.27,
-            backend="uaibot", uaibot_config=gap_cfg,
-        ),
-        safe_distance=0.01,
-        gain=5.0,
-    )
-    cbf_cube_u = formulate_box_obstacle_cbf(
-        kin.evaluate_box_obstacle(
-            q0, center=[0.19, -0.08, 0.29], size=[0.04, 0.04, 0.04],
-            backend="uaibot", uaibot_config=gap_cfg, cache_key="cube",
-        ),
-        safe_distance=0.005,
-        gain=5.0,
-    )
-    assert cbf_cyl_u.minimum_barrier > 0.04
-    qdot, diag = solver.solve(
-        jacobian=state0.geometric_jacobian,
-        task_velocity=target_vel6,
-        damping=defaults["damping"],
-        max_abs_joint_velocity=defaults["complex_max_abs_joint_velocity"],
-        cbf_matrix=np.vstack((cbf_self.matrix, cbf_ws.matrix, cbf_cyl_u.matrix, cbf_cube_u.matrix)),
-        cbf_lower_bound=np.concatenate((cbf_self.lower_bound, cbf_ws.lower_bound, cbf_cyl_u.lower_bound, cbf_cube_u.lower_bound)),
-    )
-    assert diag.status == "solved"
-    assert float(np.linalg.norm(qdot)) > 0.10
+        assert diag.status == "solved"
+        assert float(np.linalg.norm(qdot)) > 0.10
 
 
 def test_uaibot_recovers_monotonically_when_starting_with_negative_barrier():
@@ -462,7 +470,7 @@ def test_uaibot_recovers_monotonically_when_starting_with_negative_barrier():
     assert d_history[-1] - d_history[0] > 0.5 * initial_violation
 
 
-def test_yaml_launchers_and_headless_preserve_analytic_defaults_and_fingerprint():
+def test_yaml_launchers_and_headless_default_to_uaibot_and_reject_analytic():
     from pathlib import Path
     from ur_cbf_control.headless_sim import (
         HeadlessRunConfig,
@@ -473,11 +481,11 @@ def test_yaml_launchers_and_headless_preserve_analytic_defaults_and_fingerprint(
 
     pkg_root = Path(__file__).resolve().parents[1]
     defaults = load_cartesian_position_defaults()
-    assert defaults["distance_backend"] == "analytic"
+    assert defaults["distance_backend"] == "uaibot"
     assert defaults["cylinder_distance_backend"] == ""
     assert defaults["cube_distance_backend"] == ""
     assert defaults["drop_box_distance_backend"] == ""
-    assert defaults["self_collision_distance_mode"] == "python"
+    assert defaults["self_collision_distance_mode"] == "auto"
     assert defaults["uaibot_distance_mode"] == "auto"
     assert defaults["uaibot_distance_h"] == pytest.approx(0.001)
     assert defaults["uaibot_distance_eps"] == pytest.approx(0.0005)
@@ -494,8 +502,12 @@ def test_yaml_launchers_and_headless_preserve_analytic_defaults_and_fingerprint(
         assert '"self_collision_distance_mode"' in text
 
     scenario = build_original_scenarios()[0]
-    fp_ana = compute_run_config_fingerprint(HeadlessRunConfig(scenario=scenario))
-    fp_u_gap = compute_run_config_fingerprint(
+    with pytest.raises(UaibotDistanceBackendError, match="removido"):
+        compute_run_config_fingerprint(
+            HeadlessRunConfig(scenario=scenario, distance_backend="analytic")
+        )
+    fp_default_gap = compute_run_config_fingerprint(HeadlessRunConfig(scenario=scenario))
+    fp_explicit_gap = compute_run_config_fingerprint(
         HeadlessRunConfig(
             scenario=scenario,
             distance_backend="uaibot",
@@ -511,20 +523,15 @@ def test_yaml_launchers_and_headless_preserve_analytic_defaults_and_fingerprint(
             uaibot_distance_eps=0.0,
         )
     )
-    assert fp_ana != fp_u_gap
-    assert fp_u_gap != fp_u_eucl
+    assert fp_default_gap == fp_explicit_gap
+    assert fp_default_gap != fp_u_eucl
 
-    # Smoke curto do harness headless com distance_backend='uaibot'
+    # Smoke curto do harness headless com defaults (UAIbot GAP) + metricas de regularidade.
     pytest.importorskip("uaibot")
     res = run_headless_scenario(
         HeadlessRunConfig(
             scenario=scenario,
             position_gain=3.0,
-            distance_backend="uaibot",
-            self_collision_distance_mode="auto",
-            uaibot_distance_mode="auto",
-            uaibot_distance_h=0.001,
-            uaibot_distance_eps=0.0005,
             max_control_duration=0.4,
         )
     )
@@ -535,6 +542,17 @@ def test_yaml_launchers_and_headless_preserve_analytic_defaults_and_fingerprint(
     assert res["distance_backend"]["uaibot_distance_h"] == pytest.approx(0.001)
     assert res["qp"]["infeasible_or_error_count"] == 0
     assert "timeseries" not in res
+    reg = res["command_regularity"]
+    assert reg["samples"] == res["control_steps"] - 1
+    assert reg["mean_dqdot_dt_rad_s2"] is not None
+    assert reg["mean_dqdot_dt_rad_s2"] >= 0.0
+    assert reg["rms_dqdot_dt_rad_s2"] >= reg["mean_dqdot_dt_rad_s2"] - 1e-12
+    assert reg["max_dqdot_dt_rad_s2"] >= reg["p95_dqdot_dt_rad_s2"] - 1e-12
+    batch_summary = summarize_batch([res])
+    assert batch_summary["command_regularity"]["runs_with_samples"] == 1
+    assert batch_summary["command_regularity"]["mean_dqdot_dt_rad_s2"] == pytest.approx(
+        reg["mean_dqdot_dt_rad_s2"]
+    )
 
 
 def test_headless_record_timeseries_opt_in_and_csv_export(tmp_path):
@@ -579,6 +597,9 @@ def test_headless_record_timeseries_opt_in_and_csv_export(tmp_path):
         assert col in rows[0]
     assert rows[0]["qp_status"] == "solved"
     assert rows[0]["h_cylinder_mm"] is not None
+    assert rows[0]["dqdot_dt_norm_rad_s2"] is None
+    assert rows[1]["dqdot_dt_norm_rad_s2"] is not None
+    assert rows[1]["dqdot_dt_norm_rad_s2"] >= 0.0
 
     csv_path = write_timeseries_csv_atomic(tmp_path / "ts.csv", rows)
     with csv_path.open("r", encoding="utf-8") as handle:

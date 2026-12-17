@@ -6,18 +6,15 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from ur_cbf_control.self_collision_cbf import evaluate_uaibot_nonadjacent_distances
 from ur_cbf_control.self_collision_cbf import SelfCollisionCbfError
 from ur_cbf_control.self_collision_cbf import SelfCollisionDistances
 from ur_cbf_control.cylinder_obstacle_cbf import (
     CylinderObstacleDistances,
     CylinderObstacleCbfError,
-    evaluate_cylinder_obstacle_distances,
 )
 from ur_cbf_control.box_obstacle_cbf import (
     BoxObstacleDistances,
     BoxObstacleCbfError,
-    evaluate_box_obstacle_distances,
 )
 from ur_cbf_control.uaibot_collision_model import (
     configure_ur3e_rg2_project_collision_model,
@@ -33,6 +30,9 @@ from ur_cbf_control.uaibot_collision_model import (
 )
 from ur_cbf_control.uaibot_distance_backend import (
     DEFAULT_DISTANCE_BACKEND,
+    DEFAULT_UAIBOT_DISTANCE_EPS,
+    DEFAULT_UAIBOT_DISTANCE_H,
+    DEFAULT_UAIBOT_DISTANCE_MODE,
     UAIBOT_DISTANCE_GEOMETRY_SOURCE,
     UaibotCollisionSceneCache,
     UaibotDistanceBackendError,
@@ -370,16 +370,16 @@ class UaibotKinematics:
         tolerance: float = 5e-4,
         max_iterations: int = 20,
         excluded_pair_labels: Sequence[str] = (),
-        distance_mode: str = "python",
-        h: float = 0.0,
-        eps: float = 0.0,
+        distance_mode: str = DEFAULT_UAIBOT_DISTANCE_MODE,
+        h: float = DEFAULT_UAIBOT_DISTANCE_H,
+        eps: float = DEFAULT_UAIBOT_DISTANCE_EPS,
     ) -> SelfCollisionDistances:
-        """Avalia todos os pares nao adjacentes do modelo interno UAIbot.
+        """Avalia todos os pares nao adjacentes via cache compartilhado UAIbot.
 
         Todos os pares separados por pelo menos um elo intermediario sao
-        preservados entre ciclos. Por padrao usa o modo Python legado; quando
-        ``distance_mode`` e ``auto`` ou ``c++`` (ou ``h>0``/``eps>0``), utiliza
-        o cache compartilhado ``UaibotCollisionSceneCache`` com warm-start.
+        preservados entre ciclos, usando primitivas exatas com warm-start
+        (GAP suavizado quando ``h > 0, eps > 0`` em modo C++, ou Euclidiano
+        exato quando ``h = 0, eps = 0`` ou em modo Python).
         """
 
         positions = np.asarray(model_positions, dtype=float).reshape(-1)
@@ -410,32 +410,19 @@ class UaibotKinematics:
             self._self_collision_geometry_validated = True
 
         normalized_mode = str(distance_mode).strip().lower()
-        use_shared_backend = (
-            normalized_mode != "python" or float(h) > 0.0 or float(eps) > 0.0
-        )
         try:
-            if use_shared_backend:
-                config = UaibotDistanceConfig(
-                    mode=normalized_mode,
-                    h=float(h),
-                    eps=float(eps),
-                    tolerance=float(tolerance),
-                    max_iterations=int(max_iterations),
-                )
-                return evaluate_uaibot_self_collision_distances(
-                    self._ensure_distance_cache(),
-                    positions,
-                    distance_utils=self.distance_utils,
-                    config=config,
-                    geometry_source=PROJECT_GEOMETRY_SOURCE,
-                    excluded_pair_labels=excluded_pair_labels,
-                )
-            return evaluate_uaibot_nonadjacent_distances(
-                self.robot,
-                positions,
-                distance_utils=self.distance_utils,
+            config = UaibotDistanceConfig(
+                mode=normalized_mode,
+                h=float(h),
+                eps=float(eps),
                 tolerance=float(tolerance),
                 max_iterations=int(max_iterations),
+            )
+            return evaluate_uaibot_self_collision_distances(
+                self._ensure_distance_cache(),
+                positions,
+                distance_utils=self.distance_utils,
+                config=config,
                 geometry_source=PROJECT_GEOMETRY_SOURCE,
                 excluded_pair_labels=excluded_pair_labels,
             )
@@ -457,7 +444,7 @@ class UaibotKinematics:
         uaibot_config: UaibotDistanceConfig | None = None,
         cache_key: str = "cylinder",
     ) -> CylinderObstacleDistances:
-        """Avalia a distância dos volumes do robô a um cilindro estático."""
+        """Avalia a distância UAIbot dos volumes do robô a um cilindro estático."""
 
         positions = np.asarray(model_positions, dtype=float).reshape(-1)
         if positions.size != len(self.model_joint_names):
@@ -465,29 +452,17 @@ class UaibotKinematics:
                 "Dimensão da configuração difere da ordem do modelo."
             )
         try:
-            selected_backend = resolve_distance_backend(backend)
-            if selected_backend == "uaibot":
-                return evaluate_uaibot_cylinder_obstacle_distances(
-                    self._ensure_distance_cache(),
-                    positions,
-                    center_xy=center_xy,
-                    radius=radius,
-                    height=height,
-                    uaibot_module=self._ensure_uaibot_module(),
-                    config=uaibot_config,
-                    geometry_source=UAIBOT_DISTANCE_GEOMETRY_SOURCE,
-                    cache_key=cache_key,
-                )
-            return evaluate_cylinder_obstacle_distances(
-                self.robot,
+            resolve_distance_backend(backend)
+            return evaluate_uaibot_cylinder_obstacle_distances(
+                self._ensure_distance_cache(),
                 positions,
                 center_xy=center_xy,
                 radius=radius,
                 height=height,
-                geometry_source=(
-                    "ur-task-space-cbf-ros2@0.6.44:"
-                    "ur_cbf_control/cylinder_obstacle_cbf.py"
-                ),
+                uaibot_module=self._ensure_uaibot_module(),
+                config=uaibot_config,
+                geometry_source=UAIBOT_DISTANCE_GEOMETRY_SOURCE,
+                cache_key=cache_key,
             )
         except (CylinderObstacleCbfError, UaibotDistanceBackendError) as error:
             raise KinematicsError(
@@ -506,7 +481,7 @@ class UaibotKinematics:
         orientation: Sequence[float] | Sequence[Sequence[float]] | None = None,
         cache_key: str = "cube",
     ) -> BoxObstacleDistances:
-        """Avalia a distancia dos volumes do robo a uma caixa fixa na cena."""
+        """Avalia a distancia UAIbot dos volumes do robo a uma caixa na cena."""
 
         positions = np.asarray(model_positions, dtype=float).reshape(-1)
         if positions.size != len(self.model_joint_names):
@@ -514,30 +489,18 @@ class UaibotKinematics:
                 "Dimensao da configuracao difere da ordem do modelo."
             )
         try:
-            selected_backend = resolve_distance_backend(backend)
-            if selected_backend == "uaibot":
-                return evaluate_uaibot_box_obstacle_distances(
-                    self._ensure_distance_cache(),
-                    positions,
-                    center=center,
-                    size=size,
-                    uaibot_module=self._ensure_uaibot_module(),
-                    config=uaibot_config,
-                    orientation=orientation,
-                    excluded_pair_labels=excluded_pair_labels,
-                    geometry_source=UAIBOT_DISTANCE_GEOMETRY_SOURCE,
-                    cache_key=cache_key,
-                )
-            return evaluate_box_obstacle_distances(
-                self.robot,
+            resolve_distance_backend(backend)
+            return evaluate_uaibot_box_obstacle_distances(
+                self._ensure_distance_cache(),
                 positions,
                 center=center,
                 size=size,
-                geometry_source=(
-                    "ur-task-space-cbf-ros2@0.6.44:"
-                    "ur_cbf_control/box_obstacle_cbf.py"
-                ),
+                uaibot_module=self._ensure_uaibot_module(),
+                config=uaibot_config,
+                orientation=orientation,
                 excluded_pair_labels=excluded_pair_labels,
+                geometry_source=UAIBOT_DISTANCE_GEOMETRY_SOURCE,
+                cache_key=cache_key,
             )
         except (BoxObstacleCbfError, UaibotDistanceBackendError) as error:
             raise KinematicsError(

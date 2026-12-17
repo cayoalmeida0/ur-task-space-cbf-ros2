@@ -254,7 +254,9 @@ class CartesianPositionTest(Node):
         self.declare_parameter("cylinder_distance_backend", "")
         self.declare_parameter("cube_distance_backend", "")
         self.declare_parameter("drop_box_distance_backend", "")
-        self.declare_parameter("self_collision_distance_mode", "python")
+        self.declare_parameter(
+            "self_collision_distance_mode", DEFAULT_UAIBOT_DISTANCE_MODE
+        )
         self.declare_parameter(
             "uaibot_distance_mode", DEFAULT_UAIBOT_DISTANCE_MODE
         )
@@ -2046,11 +2048,7 @@ class CartesianPositionTest(Node):
                 excluded_pair_labels=excluded_pairs,
                 backend=self.effective_cube_distance_backend,
                 uaibot_config=self._uaibot_distance_config,
-                orientation=(
-                    cube_orientation
-                    if self.effective_cube_distance_backend == "uaibot"
-                    else None
-                ),
+                orientation=cube_orientation,
                 cache_key="cube",
             )
             constraints = formulate_box_obstacle_cbf(

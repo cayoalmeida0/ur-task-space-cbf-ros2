@@ -319,7 +319,8 @@ class HeadlessRunConfig:
     workspace_cbf_mode_override: str | None = None
     cylinder_cbf_mode_override: str | None = None
     cube_cbf_mode_override: str | None = None
-    # Opt-in: backend de distancia diferenciavel UAIbot (None herda YAML -> analytic).
+    # Backend exclusivo UAIbot (None herda YAML -> uaibot).
+    # Smooth Distance: GAP (h=0.001, eps=0.0005) vs Euclidiano (h=0.0, eps=0.0).
     distance_backend: str | None = None
     cylinder_distance_backend: str | None = None
     cube_distance_backend: str | None = None
@@ -350,6 +351,7 @@ TIMESERIES_CSV_COLUMNS: tuple[str, ...] = (
     "h_cylinder_mm",
     "h_cube_mm",
     "qdot_norm",
+    "dqdot_dt_norm_rad_s2",
     "qp_status",
 )
 
@@ -612,7 +614,11 @@ def compute_run_config_fingerprint(
         else str(config.drop_box_distance_backend),
     )
     cfg_sc_dist_mode = (
-        str(resolved_defaults.get("self_collision_distance_mode", "python"))
+        str(
+            resolved_defaults.get(
+                "self_collision_distance_mode", DEFAULT_UAIBOT_DISTANCE_MODE
+            )
+        )
         if config.self_collision_distance_mode is None
         else str(config.self_collision_distance_mode)
     ).strip().lower()
@@ -1177,7 +1183,7 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
         else str(config.drop_box_distance_backend),
     )
     sc_distance_mode = (
-        str(defaults.get("self_collision_distance_mode", "python"))
+        str(defaults.get("self_collision_distance_mode", DEFAULT_UAIBOT_DISTANCE_MODE))
         if config.self_collision_distance_mode is None
         else str(config.self_collision_distance_mode)
     ).strip().lower()
@@ -1253,6 +1259,11 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
     joint_saturated_steps = 0
     cartesian_saturated_steps = 0
     max_abs_joint_vel_cmd = 0.0
+    prev_controlling_qdot: np.ndarray | None = None
+    prev_controlling_cbf_active = False
+    dqdot_dt_samples: list[float] = []
+    cbf_active_dqdot_dt_samples: list[float] = []
+    dqdot_norm_sum = 0.0
 
     max_ori_err_rad = 0.0
     max_ori_err_transport_home_rad: float | None = None
@@ -1297,6 +1308,7 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
         cu_obj: BoxObstacleCbfConstraints | None,
         qdot_norm_val: float,
         qp_status_val: str,
+        dqdot_dt_norm_val: float | None = None,
         use_cached_h: bool = False,
     ) -> None:
         if not record_ts:
@@ -1341,6 +1353,11 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
                 "h_cylinder_mm": last_h_mm["cylinder"],
                 "h_cube_mm": last_h_mm["cube"],
                 "qdot_norm": round(float(qdot_norm_val), 6),
+                "dqdot_dt_norm_rad_s2": (
+                    None
+                    if dqdot_dt_norm_val is None
+                    else round(float(dqdot_dt_norm_val), 6)
+                ),
                 "qp_status": str(qp_status_val),
             }
         )
@@ -1602,6 +1619,8 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
         if task_error_norm <= active_tol:
             in_hold = True
             hold_start_s = sim_time_s
+            prev_controlling_qdot = None
+            prev_controlling_cbf_active = False
             # Atualiza h_min tambem no passo em que a tolerancia e atingida.
             if sc_cbf is not None:
                 cbf_acc["self_collision"].update(
@@ -1800,7 +1819,8 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
             joint_saturated_steps += 1
         if result.cartesian_saturated:
             cartesian_saturated_steps += 1
-        step_max_qdot = max(abs(val) for val in result.model_velocity)
+        qdot_vec = np.asarray(result.model_velocity, dtype=float)
+        step_max_qdot = float(np.max(np.abs(qdot_vec)))
         if step_max_qdot > max_abs_joint_vel_cmd:
             max_abs_joint_vel_cmd = step_max_qdot
 
@@ -1817,6 +1837,18 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
                 offset <= idx < offset + block.count for idx in active_cbf_indices
             )
             offset += block.count
+
+        any_cbf_active = any(family_active.values())
+        step_dqdot_dt_norm: float | None = None
+        if prev_controlling_qdot is not None:
+            dqdot_norm = float(np.linalg.norm(qdot_vec - prev_controlling_qdot))
+            step_dqdot_dt_norm = dqdot_norm / dt
+            dqdot_dt_samples.append(step_dqdot_dt_norm)
+            dqdot_norm_sum += dqdot_norm
+            if any_cbf_active or prev_controlling_cbf_active:
+                cbf_active_dqdot_dt_samples.append(step_dqdot_dt_norm)
+        prev_controlling_qdot = qdot_vec.copy()
+        prev_controlling_cbf_active = any_cbf_active
 
         if sc_cbf is not None:
             cbf_acc["self_collision"].update(
@@ -1871,14 +1903,13 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
             ws_obj=ws_cbf,
             cy_obj=cy_cbf,
             cu_obj=cu_cbf,
-            qdot_norm_val=float(
-                np.linalg.norm(np.asarray(result.model_velocity, dtype=float))
-            ),
+            qdot_norm_val=float(np.linalg.norm(qdot_vec)),
+            dqdot_dt_norm_val=step_dqdot_dt_norm,
             qp_status_val=diag.status,
         )
 
         # Integra qdot para avancar q.
-        q = q + np.asarray(result.model_velocity, dtype=float) * dt
+        q = q + qdot_vec * dt
         sim_time_s += dt
 
     # Preenche waypoints nao alcancados em caso de abort.
@@ -2077,6 +2108,42 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
             ),
             "max_rotation_error_vec_norm": max_rot_vec_err_norm,
         },
+        "command_regularity": {
+            "samples": len(dqdot_dt_samples),
+            "mean_dqdot_dt_rad_s2": (
+                float(np.mean(dqdot_dt_samples)) if dqdot_dt_samples else None
+            ),
+            "rms_dqdot_dt_rad_s2": (
+                float(np.sqrt(np.mean(np.square(dqdot_dt_samples))))
+                if dqdot_dt_samples
+                else None
+            ),
+            "p95_dqdot_dt_rad_s2": (
+                float(np.percentile(dqdot_dt_samples, 95))
+                if dqdot_dt_samples
+                else None
+            ),
+            "max_dqdot_dt_rad_s2": (
+                float(np.max(dqdot_dt_samples)) if dqdot_dt_samples else None
+            ),
+            "total_variation_qdot_rad_s": float(dqdot_norm_sum),
+            "cbf_active_samples": len(cbf_active_dqdot_dt_samples),
+            "cbf_active_mean_dqdot_dt_rad_s2": (
+                float(np.mean(cbf_active_dqdot_dt_samples))
+                if cbf_active_dqdot_dt_samples
+                else None
+            ),
+            "cbf_active_p95_dqdot_dt_rad_s2": (
+                float(np.percentile(cbf_active_dqdot_dt_samples, 95))
+                if cbf_active_dqdot_dt_samples
+                else None
+            ),
+            "cbf_active_max_dqdot_dt_rad_s2": (
+                float(np.max(cbf_active_dqdot_dt_samples))
+                if cbf_active_dqdot_dt_samples
+                else None
+            ),
+        },
         "terminal_kinematics": {
             "q_rad": [float(val) for val in q],
             "position_base_m": [float(val) for val in terminal_state.position],
@@ -2124,6 +2191,77 @@ def run_headless_batch(
     return [item for item in results if item is not None]
 
 
+def _summarize_command_regularity(
+    results: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Agrega metricas de regularidade ||Delta qdot||/Delta t de um lote."""
+
+    regs = [
+        item["command_regularity"]
+        for item in results
+        if isinstance(item.get("command_regularity"), Mapping)
+    ]
+    means = [
+        float(r["mean_dqdot_dt_rad_s2"])
+        for r in regs
+        if r.get("mean_dqdot_dt_rad_s2") is not None
+    ]
+    rmss = [
+        float(r["rms_dqdot_dt_rad_s2"])
+        for r in regs
+        if r.get("rms_dqdot_dt_rad_s2") is not None
+    ]
+    p95s = [
+        float(r["p95_dqdot_dt_rad_s2"])
+        for r in regs
+        if r.get("p95_dqdot_dt_rad_s2") is not None
+    ]
+    maxs = [
+        float(r["max_dqdot_dt_rad_s2"])
+        for r in regs
+        if r.get("max_dqdot_dt_rad_s2") is not None
+    ]
+    tvs = [
+        float(r["total_variation_qdot_rad_s"])
+        for r in regs
+        if r.get("total_variation_qdot_rad_s") is not None
+    ]
+    cbf_means = [
+        float(r["cbf_active_mean_dqdot_dt_rad_s2"])
+        for r in regs
+        if r.get("cbf_active_mean_dqdot_dt_rad_s2") is not None
+    ]
+    cbf_p95s = [
+        float(r["cbf_active_p95_dqdot_dt_rad_s2"])
+        for r in regs
+        if r.get("cbf_active_p95_dqdot_dt_rad_s2") is not None
+    ]
+    cbf_maxs = [
+        float(r["cbf_active_max_dqdot_dt_rad_s2"])
+        for r in regs
+        if r.get("cbf_active_max_dqdot_dt_rad_s2") is not None
+    ]
+    return {
+        "runs_with_samples": len(means),
+        "total_samples": sum(int(r.get("samples", 0)) for r in regs),
+        "mean_dqdot_dt_rad_s2": float(np.mean(means)) if means else None,
+        "mean_rms_dqdot_dt_rad_s2": float(np.mean(rmss)) if rmss else None,
+        "mean_p95_dqdot_dt_rad_s2": float(np.mean(p95s)) if p95s else None,
+        "max_dqdot_dt_rad_s2": max(maxs) if maxs else None,
+        "mean_total_variation_qdot_rad_s": float(np.mean(tvs)) if tvs else None,
+        "cbf_active_total_samples": sum(
+            int(r.get("cbf_active_samples", 0)) for r in regs
+        ),
+        "cbf_active_mean_dqdot_dt_rad_s2": (
+            float(np.mean(cbf_means)) if cbf_means else None
+        ),
+        "cbf_active_mean_p95_dqdot_dt_rad_s2": (
+            float(np.mean(cbf_p95s)) if cbf_p95s else None
+        ),
+        "cbf_active_max_dqdot_dt_rad_s2": max(cbf_maxs) if cbf_maxs else None,
+    }
+
+
 def summarize_batch(
     results: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
@@ -2131,9 +2269,13 @@ def summarize_batch(
 
     total = len(results)
     succeeded = [item for item in results if item.get("success")]
+    kin_approved = [item for item in results if item.get("kinematic_approved")]
     failed = [item for item in results if not item.get("success")]
     sim_times_success = [
         float(item["total_simulated_time_s"]) for item in succeeded
+    ]
+    sim_times_kin = [
+        float(item["total_simulated_time_s"]) for item in kin_approved
     ]
     cbf_families = ("self_collision", "workspace", "cylinder", "cube")
     global_cbf_h_min: dict[str, float | None] = {}
@@ -2148,6 +2290,7 @@ def summarize_batch(
     return {
         "total_runs": total,
         "success_count": len(succeeded),
+        "kinematic_approved_count": len(kin_approved),
         "failure_count": len(failed),
         "success_rate": float(len(succeeded) / total) if total else 0.0,
         "mean_simulated_time_success_s": (
@@ -2159,6 +2302,9 @@ def summarize_batch(
         "max_simulated_time_success_s": (
             max(sim_times_success) if sim_times_success else None
         ),
+        "mean_simulated_time_kinematic_s": (
+            float(np.mean(sim_times_kin)) if sim_times_kin else None
+        ),
         "total_qp_infeasible_or_error_count": sum(
             int(item["qp"]["infeasible_or_error_count"]) for item in results
         ),
@@ -2168,6 +2314,7 @@ def summarize_batch(
             if item.get("cube_verification", {}).get("passed") is True
         ),
         "global_cbf_h_min_m": global_cbf_h_min,
+        "command_regularity": _summarize_command_regularity(results),
         "failed_runs": [
             {
                 "scenario_id": item["scenario_id"],

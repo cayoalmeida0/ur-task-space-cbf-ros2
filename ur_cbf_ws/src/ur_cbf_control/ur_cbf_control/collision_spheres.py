@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 import math
-from typing import Any, Callable, Sequence
+from typing import Any, Sequence
 
 import numpy as np
 
@@ -311,63 +311,3 @@ def closest_point_on_primitive(
         surface_only=surface_only,
     )
     return (center + rotation @ local_closest).copy()
-
-
-def closest_witness_points_to_convex_obstacle(
-    primitive: Any,
-    world_transform: Sequence[Sequence[float]],
-    *,
-    project_obstacle_solid: Callable[[np.ndarray], np.ndarray],
-    project_obstacle_surface: Callable[[np.ndarray], np.ndarray],
-    max_iterations: int = 16,
-    tolerance: float = 1e-6,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Calcula o par de witness points exato nas superficies primitiva/obstaculo.
-
-    Usa projecao alternada entre dois conjuntos convexos fechados (a primitiva
-    real do robo e o obstaculo da cena). Em caso de intersecao ou toque,
-    garante ambos os pontos sobre as respectivas superficies fisicas.
-    """
-
-    transform = np.asarray(world_transform, dtype=float)
-    if transform.shape != (4, 4) or not np.all(np.isfinite(transform)):
-        raise RobotCollisionSpheresError("Transformacao da primitiva invalida.")
-    primitive_type, params = _extract_primitive_geometry(primitive)
-    rotation = transform[:3, :3]
-    rotation_t = rotation.T
-    center = transform[:3, 3]
-    tol_sq = float(tolerance) * float(tolerance)
-
-    def _project_robot(target: np.ndarray, *, surface_only: bool) -> np.ndarray:
-        local_closest = _project_local_primitive(
-            primitive_type,
-            params,
-            rotation_t @ (target - center),
-            surface_only=surface_only,
-        )
-        return center + rotation @ local_closest
-
-    obstacle_point = project_obstacle_surface(center)
-    robot_point = _project_robot(obstacle_point, surface_only=False)
-
-    for _ in range(max_iterations):
-        next_obstacle = project_obstacle_solid(robot_point)
-        next_robot = _project_robot(next_obstacle, surface_only=False)
-        do = next_obstacle - obstacle_point
-        dr = next_robot - robot_point
-        obstacle_point = next_obstacle
-        robot_point = next_robot
-        if (
-            float(do[0] * do[0] + do[1] * do[1] + do[2] * do[2]) <= tol_sq
-            and float(dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2]) <= tol_sq
-        ):
-            break
-
-    diff = robot_point - obstacle_point
-    if float(diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2]) <= 1e-24:
-        obstacle_seed = project_obstacle_surface(center)
-        robot_point = _project_robot(obstacle_seed, surface_only=True)
-        obstacle_point = project_obstacle_surface(robot_point)
-        robot_point = _project_robot(obstacle_point, surface_only=True)
-
-    return robot_point.copy(), obstacle_point.copy()

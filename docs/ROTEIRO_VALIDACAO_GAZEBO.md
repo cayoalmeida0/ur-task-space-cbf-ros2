@@ -1,16 +1,24 @@
-# Roteiro de validacao no Gazebo — configuracao opt-in consolidada
+# Roteiro de validacao no Gazebo — backend UAIbot (GAP vs Euclidiano)
 
 Objetivo: reproduzir no Gazebo (UR3e + RG2) o cenario `robust_01_front_base`
-com a configuracao opt-in validada no harness headless (benchmark 10+3 e
-verificacao fisica do cubo 3+2, ver `docs/ROBUSTEZ_VELOCIDADE_BENCHMARK.md`),
-incluindo `require_cube_verification:=true` com pose dinamica real do cubo
+com o backend padrao e exclusivo UAIbot (primitivas geometricas exatas) nos dois
+modos comparados pela dissertacao:
+
+- **Smooth Distance LIGADA (GAP, padrao):** `uaibot_distance_h:=0.001`,
+  `uaibot_distance_eps:=0.0005`;
+- **Smooth Distance DESLIGADA (Euclidiano exato):** `uaibot_distance_h:=0.0`,
+  `uaibot_distance_eps:=0.0`.
+
+Inclui `require_cube_verification:=true` com pose dinamica real do cubo
 (`cube_verification_require_live_pose: true` ja e o padrao em
-`config/cartesian_position.yaml`).
+`config/cartesian_position.yaml`). Os resultados headless pareados estao em
+[`docs/RESULTADOS_GAP_VS_EUCLIDIANO.md`](RESULTADOS_GAP_VS_EUCLIDIANO.md).
 
 ## Pre-requisito
 
-Estar na branch `feature/robustez-velocidade` com os commits locais desta
-sessao. Sem essa branch, os argumentos opt-in abaixo nao existem no launcher.
+Estar na branch `feature/distancias-diferenciaveis` (com o workspace reconstruido
+via `make build` dentro do container). O backend `analytic` foi removido; passar
+`distance_backend:=analytic` interrompe o lancamento com erro explicito.
 
 ## Passo 1 — subir a simulacao (terminal 1, no host)
 
@@ -23,7 +31,7 @@ A cena padrao de `simulation.launch.py` ja coincide com a geometria do
 mesa `0.15 m`, caixa em `[-0.30, 0.18]`. Aguardar Gazebo, RViz e os
 controladores subirem antes do passo 2.
 
-## Passo 2 — executar o ensaio (terminal 2, no host)
+## Passo 2A — executar o ensaio com Smooth Distance LIGADA (GAP)
 
 ```bash
 make shell
@@ -60,6 +68,11 @@ ros2 launch ur_cbf_control cartesian_position.launch.py \
   self_collision_cbf_mode:=enforce \
   workspace_cbf_mode:=enforce \
   cylinder_cbf_mode:=enforce \
+  distance_backend:=uaibot \
+  self_collision_distance_mode:=auto \
+  uaibot_distance_mode:=auto \
+  uaibot_distance_h:=0.001 \
+  uaibot_distance_eps:=0.0005 \
   challenging_position_gains:="[3.0, 3.0, 3.0]" \
   max_angular_speed:=0.25 \
   orientation_error_mode:=log \
@@ -68,25 +81,46 @@ ros2 launch ur_cbf_control cartesian_position.launch.py \
   intermediate_waypoint_tolerance:=0.002 \
   intermediate_hold_duration:=0.15 \
   require_cube_verification:=true \
-  experiment_id:=gazebo_robust01_optin_001
+  experiment_id:=gazebo_robust01_uaibot_gap_001
 ```
 
-Os sete argumentos opt-in (`challenging_position_gains` ate
-`require_cube_verification`) sao exatamente os da configuracao consolidada do
-benchmark headless; todo o restante reproduz a geometria e os modos do
-`manipulation_scenario_01`.
+## Passo 2B — executar o ensaio pareado com Smooth Distance DESLIGADA (Euclidiano)
+
+Reinicie `make sim` (para o cubo retornar a mesa na pose inicial) e execute o
+mesmo comando alterando apenas os tres argumentos abaixo:
+
+```bash
+  uaibot_distance_h:=0.0 \
+  uaibot_distance_eps:=0.0 \
+  experiment_id:=gazebo_robust01_uaibot_euclidean_001
+```
+
+## Observacao sobre elevacao fisica (`lifted_from_table`) sem esfera envolvente
+
+Sem a inflacao artificial da esfera envolvente (e sem waypoint intermediario de
+elevacao), com `cylinder_safe_distance:=0.01 m` a recuperacao da CBF da mesa
+eleva o cubo em cerca de `6,5–7,3 mm` (suficiente para sair horizontalmente da
+mesa sem colidir, porem abaixo do limiar padrao de `10,0 mm` de
+`cube_verification_min_lift_elevation`).
+
+Para aprovacao fisica estrita com `require_cube_verification:=true` em ensaios
+sem waypoint intermediario de elevacao, escolha e declare uma das duas opcoes:
+- elevar `cylinder_safe_distance:=0.015` (garante folga fisica de `15 mm` e
+  elevacao `> 11 mm`), ou
+- ajustar `cube_verification_min_lift_elevation` no YAML para `0.005` m.
 
 ## O que conferir no resultado
 
 - JSON experimental em `/workspace/results` (nome derivado do
-  `experiment_id`): sucesso cinematico nos 3 waypoints (cubo, caixa, HOME).
-- Bloco `cube_verification` com os tres criterios em PASS:
-  `lifted_from_table`, `tracked_tcp_during_transport` e
-  `released_in_drop_box`. Com `require_cube_verification:=true`, qualquer
-  criterio reprovado falha o ensaio mesmo com convergencia cinematica.
-- Referencia headless do mesmo cenario: `t_sim = 30.20 s`, erro XY final do
-  cubo `0.135 mm`. No Gazebo os tempos e erros serao diferentes (dinamica e
-  contato reais); a comparacao valida e qualitativa, nao numerica.
+  `experiment_id`): sucesso cinematico nos 3 waypoints (cubo, caixa, HOME) e
+  `parameters.distance_backend == "uaibot"`, `uaibot_distance_h` e
+  `uaibot_distance_eps` coerentes com o modo ensaiado.
+- Bloco `cube_verification` com os tres criterios: `lifted_from_table`,
+  `tracked_tcp_during_transport` e `released_in_drop_box`. Com
+  `require_cube_verification:=true`, qualquer criterio reprovado falha o ensaio
+  mesmo com convergencia cinematica.
+- Witness points no RViz (autocolisao, mesa, cubo, fronteira e caixa) tocando
+  as superficies exatas das 19 primitivas do UR3e/RG2 sem jitter.
 
 ## Armadilhas conhecidas
 
@@ -98,8 +132,7 @@ benchmark headless; todo o restante reproduz a geometria e os modos do
   cenario escolhido.
 - Nao combinar `make sim` com
   `ros2 launch ur_cbf_bringup manipulation_scenario_01.launch.py`: esse
-  launcher ja sobe a propria simulacao e o controlador com argumentos fixos
-  (defaults, sem os opt-ins); argumentos extras passados a ele nao sao
-  propagados ao controlador.
+  launcher ja sobe a propria simulacao e o controlador com argumentos fixos;
+  argumentos extras passados a ele nao sao propagados ao controlador.
 - Um ensaio por vez, com a simulacao recem-iniciada: o cubo precisa comecar
   sobre a mesa na pose inicial da cena.

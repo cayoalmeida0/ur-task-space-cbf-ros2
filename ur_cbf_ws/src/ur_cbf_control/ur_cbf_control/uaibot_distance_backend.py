@@ -1,14 +1,15 @@
-"""Backend opt-in de distancias diferenciaveis UAIbot para todas as CBFs.
+"""Backend padrao de distancias diferenciaveis UAIbot para todas as CBFs.
 
 Centraliza a criacao de obstaculos UAIbot (``Cylinder`` e ``Box``), o cache
 compartilhado de frames DH/Jacobianos e primitivas reutilizaveis por ciclo,
 warm-start dos pontos testemunha e mitigacao da singularidade axial de
 ``Cylinder.projection``.
 
-Retorna exatamente as mesmas estruturas (``CylinderObstacleDistances``,
-``BoxObstacleDistances`` e ``SelfCollisionDistances``) dos avaliadores
-analiticos/legados, mantendo compatibilidade total com formuladores CBF,
-OSQP e visualizacao de witness points no RViz.
+Suporta tanto distancia diferenciavel suavizada GAP (``h > 0, eps > 0`` em
+modo C++) quanto distancia Euclidiana exata entre primitivas (``h = 0,
+eps = 0`` em modo C++ ou Python), retornando ``CylinderObstacleDistances``,
+``BoxObstacleDistances`` e ``SelfCollisionDistances`` para os formuladores
+CBF, OSQP e visualizacao de witness points no RViz.
 """
 
 from __future__ import annotations
@@ -25,10 +26,10 @@ from ur_cbf_control.box_obstacle_cbf import BoxObstacleDistances
 from ur_cbf_control.cylinder_obstacle_cbf import CylinderObstacleDistances
 from ur_cbf_control.self_collision_cbf import SelfCollisionDistances, _skew
 
-DISTANCE_BACKENDS: tuple[str, ...] = ("analytic", "uaibot")
+DISTANCE_BACKENDS: tuple[str, ...] = ("uaibot",)
 UAIBOT_DISTANCE_MODES: tuple[str, ...] = ("auto", "c++", "python")
 
-DEFAULT_DISTANCE_BACKEND = "analytic"
+DEFAULT_DISTANCE_BACKEND = "uaibot"
 DEFAULT_UAIBOT_DISTANCE_MODE = "auto"
 DEFAULT_UAIBOT_DISTANCE_H = 0.001
 DEFAULT_UAIBOT_DISTANCE_EPS = 0.0005
@@ -51,21 +52,33 @@ def resolve_distance_backend(
     global_backend: str,
     override: str = "",
 ) -> str:
-    """Resolve o backend efetivo (``analytic`` ou ``uaibot``) para uma CBF."""
+    """Resolve o backend efetivo (exclusivamente ``uaibot``) para uma CBF."""
 
     normalized_global = str(global_backend).strip().lower()
+    if normalized_global == "analytic":
+        raise UaibotDistanceBackendError(
+            "O backend 'analytic' (esfera envolvente) foi removido; utilize "
+            "apenas 'uaibot' (configure uaibot_distance_h=0.0 e "
+            "uaibot_distance_eps=0.0 para distancia Euclidiana exata ou "
+            "h>0, eps>0 para suavizacao GAP)."
+        )
     if normalized_global not in DISTANCE_BACKENDS:
         raise UaibotDistanceBackendError(
-            "distance_backend deve ser 'analytic' ou 'uaibot'; "
+            "distance_backend deve ser 'uaibot'; "
             f"recebido: {global_backend!r}."
         )
     normalized_override = str(override).strip().lower()
     if not normalized_override:
         return normalized_global
+    if normalized_override == "analytic":
+        raise UaibotDistanceBackendError(
+            "O backend 'analytic' (esfera envolvente) foi removido; "
+            "sobrescrita de backend deve ser '' ou 'uaibot'."
+        )
     if normalized_override not in DISTANCE_BACKENDS:
         raise UaibotDistanceBackendError(
-            "Sobrescrita de backend de distancia deve ser '', 'analytic' ou "
-            f"'uaibot'; recebido: {override!r}."
+            "Sobrescrita de backend de distancia deve ser '' ou 'uaibot'; "
+            f"recebido: {override!r}."
         )
     return normalized_override
 

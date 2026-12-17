@@ -128,11 +128,14 @@ argumentos do launch (`table_x`, `table_y`, `table_height`, `cube_x`, `cube_y`,
 O controlador de manipulação executa somente três waypoints cartesianos:
 `cubo -> caixa -> HOME`. Não são adicionadas poses explícitas de aproximação,
 elevação ou retração. Nos três launchers integrados, a mesa e o cubo são CBFs
-externas em `enforce`; a CBF do cubo é avaliada por uma distância assinada à
-superfície axis-aligned, dilatada pelo raio conservador de cada primitiva do
-robô. Os quatro volumes móveis da RG2 ficam protegidos durante a aproximação e
-são excluídos apenas na janela final de contato, quando o TCP já está a menos
-de `0,06 m` do alvo; palma, punho e braço continuam protegidos.
+externas em `enforce`, avaliadas pelo backend UAIbot diretamente entre as 19
+primitivas geométricas exatas do robô (`Ball`, `Cylinder`, `Box`) e os
+obstáculos (`uaibot.Cylinder` e `uaibot.Box` orientado), com suavização GAP
+(`uaibot_distance_h=0.001, uaibot_distance_eps=0.0005`, padrão) ou distância
+Euclidiana exata (`h=0, eps=0`). Os quatro volumes móveis da RG2 ficam
+protegidos durante a aproximação e são excluídos apenas na janela final de
+contato, quando o TCP já está a menos de `0,06 m` do alvo; palma, punho e braço
+continuam protegidos.
 
 ### Volumes da cena e witness points
 
@@ -162,14 +165,14 @@ QP e é limpo nos demais waypoints.
 
 Com `closest`, as relações visuais ficam separadas em displays RViz:
 autocolisão, mesa, cubo, fronteira e caixa (esta última somente no waypoint de
-colocação). As linhas de mesa, cubo e caixa começam na superfície exata da
-primitiva de colisão do robô (`Ball`, `Cylinder` ou `Box` orientado) e terminam
-na superfície física do obstáculo, enquanto o QP mantém a distância conservadora
-pela esfera envolvente; a linha da fronteira termina na face física ativa do
-envelope. A margem de segurança continua somente no valor da barreira. Use `all`
-nos parâmetros `self_collision_witness_mode`, `cylinder_witness_mode`,
-`cube_witness_mode` ou `drop_box_witness_mode` quando precisar de todos os pares
-de uma família.
+colocação). As linhas de autocolisão, mesa, cubo e caixa ligam exatamente os
+pontos testemunha calculados pelo backend UAIbot sobre as superfícies reais das
+primitivas do robô (`Ball`, `Cylinder` ou `Box` orientado) e do obstáculo — os
+mesmos pontos usados no cálculo do Jacobiano da CBF no QP; a linha da fronteira
+termina na face física ativa do envelope. A margem de segurança continua
+somente no valor da barreira. Use `all` nos parâmetros
+`self_collision_witness_mode`, `cylinder_witness_mode`, `cube_witness_mode` ou
+`drop_box_witness_mode` quando precisar de todos os pares de uma família.
 
 ### Layout lado a lado (Gazebo + RViz sem painel Displays, opt-in)
 
