@@ -11,6 +11,7 @@ Reutiliza diretamente os modulos reais do pacote:
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
+import csv
 from dataclasses import dataclass
 import hashlib
 import json
@@ -329,6 +330,68 @@ class HeadlessRunConfig:
     uaibot_distance_eps: float | None = None
     uaibot_distance_tolerance: float | None = None
     uaibot_distance_max_iterations: int | None = None
+    # Opt-in: registra serie temporal por passo para analise/figuras (padrao desligado).
+    record_timeseries: bool = False
+
+
+TIMESERIES_CSV_COLUMNS: tuple[str, ...] = (
+    "t_s",
+    "waypoint_index",
+    "waypoint_name",
+    "phase",
+    "pos_error_mm",
+    "ori_error_deg",
+    "tcp_z_mm",
+    "cube_z_mm",
+    "cube_elevation_mm",
+    "gripper_width_mm",
+    "h_self_mm",
+    "h_workspace_mm",
+    "h_cylinder_mm",
+    "h_cube_mm",
+    "qdot_norm",
+    "qp_status",
+)
+
+
+def write_timeseries_csv_atomic(
+    path: str | Path,
+    rows: Sequence[Mapping[str, Any]],
+) -> Path:
+    """Grava serie temporal em CSV de forma atomica (temp + os.replace)."""
+
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.",
+        suffix=".tmp",
+        dir=str(destination.parent),
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(
+                handle,
+                fieldnames=TIMESERIES_CSV_COLUMNS,
+                extrasaction="ignore",
+            )
+            writer.writeheader()
+            for row in rows:
+                formatted = {
+                    col: ("" if row.get(col) is None else row.get(col))
+                    for col in TIMESERIES_CSV_COLUMNS
+                }
+                writer.writerow(formatted)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, destination)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return destination
 
 
 class _CbfFamilyAccumulator:
@@ -713,6 +776,8 @@ def compute_run_config_fingerprint(
             "uaibot_distance_max_iterations": cfg_uaibot_dist.max_iterations,
         },
     }
+    if config.record_timeseries:
+        canonical["record_timeseries"] = True
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -1208,6 +1273,78 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
     last_ori_err_rad = float("nan")
     last_task_err_norm = float("nan")
 
+    current_gripper_width_m = float(gripper_open_width)
+    initial_cube_z_m = float(cube_base[2])
+    record_ts = bool(config.record_timeseries)
+    timeseries_rows: list[dict[str, Any]] = []
+    last_h_mm: dict[str, float | None] = {
+        "self_collision": None,
+        "workspace": None,
+        "cylinder": None,
+        "cube": None,
+    }
+
+    def _append_timeseries(
+        *,
+        phase: str,
+        pos_err_m: float,
+        ori_err_r: float,
+        tcp_pos: np.ndarray,
+        obs_cube_pos: np.ndarray,
+        sc_obj: SelfCollisionCbfConstraints | None,
+        ws_obj: WorkspaceBoundaryCbfConstraints | None,
+        cy_obj: CylinderObstacleCbfConstraints | None,
+        cu_obj: BoxObstacleCbfConstraints | None,
+        qdot_norm_val: float,
+        qp_status_val: str,
+        use_cached_h: bool = False,
+    ) -> None:
+        if not record_ts:
+            return
+        if not use_cached_h:
+            last_h_mm["self_collision"] = (
+                round(float(sc_obj.minimum_barrier * 1e3), 4)
+                if sc_obj is not None
+                else None
+            )
+            last_h_mm["workspace"] = (
+                round(float(ws_obj.minimum_barrier * 1e3), 4)
+                if ws_obj is not None
+                else None
+            )
+            last_h_mm["cylinder"] = (
+                round(float(cy_obj.minimum_barrier * 1e3), 4)
+                if cy_obj is not None
+                else None
+            )
+            last_h_mm["cube"] = (
+                round(float(cu_obj.minimum_barrier * 1e3), 4)
+                if cu_obj is not None
+                else None
+            )
+        timeseries_rows.append(
+            {
+                "t_s": round(float(sim_time_s), 6),
+                "waypoint_index": int(wp_index),
+                "waypoint_name": WAYPOINT_NAMES[wp_index],
+                "phase": phase,
+                "pos_error_mm": round(float(pos_err_m * 1e3), 4),
+                "ori_error_deg": round(float(math.degrees(ori_err_r)), 4),
+                "tcp_z_mm": round(float(tcp_pos[2] * 1e3), 4),
+                "cube_z_mm": round(float(obs_cube_pos[2] * 1e3), 4),
+                "cube_elevation_mm": round(
+                    float((obs_cube_pos[2] - initial_cube_z_m) * 1e3), 4
+                ),
+                "gripper_width_mm": round(float(current_gripper_width_m * 1e3), 2),
+                "h_self_mm": last_h_mm["self_collision"],
+                "h_workspace_mm": last_h_mm["workspace"],
+                "h_cylinder_mm": last_h_mm["cylinder"],
+                "h_cube_mm": last_h_mm["cube"],
+                "qdot_norm": round(float(qdot_norm_val), 6),
+                "qp_status": str(qp_status_val),
+            }
+        )
+
     max_steps = int(math.ceil(max_sim_duration / dt)) + 200
     for _ in range(max_steps):
         try:
@@ -1291,6 +1428,20 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
         active_hold_dur = velocity_profile.hold_duration_for_waypoint(wp_index, 3)
 
         if in_hold:
+            _append_timeseries(
+                phase="hold",
+                pos_err_m=pos_error_norm,
+                ori_err_r=ori_err_rad,
+                tcp_pos=position,
+                obs_cube_pos=observed_cube_base,
+                sc_obj=None,
+                ws_obj=None,
+                cy_obj=None,
+                cu_obj=None,
+                qdot_norm_val=0.0,
+                qp_status_val="hold_zero",
+                use_cached_h=True,
+            )
             if task_error_norm > active_hold_abort_tol:
                 abort_reason = (
                     f"hold_error: erro cresceu durante parada no waypoint {wp_index} "
@@ -1299,8 +1450,10 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
                 break
             hold_elapsed = sim_time_s - hold_start_s
             if active_hold_dur == 0.0 or hold_elapsed + 1e-12 >= active_hold_dur:
-                if wp_index == 0 and onrobot_type == "rg2":
-                    kinematics.set_gripper_width(gripper_grasp_width)
+                if wp_index == 0:
+                    current_gripper_width_m = float(gripper_grasp_width)
+                    if onrobot_type == "rg2":
+                        kinematics.set_gripper_width(gripper_grasp_width)
                 elif wp_index == 1:
                     released_cube_rest_base = np.array(
                         (
@@ -1311,6 +1464,7 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
                         ),
                         dtype=float,
                     )
+                    current_gripper_width_m = float(gripper_open_width)
                     if onrobot_type == "rg2":
                         kinematics.set_gripper_width(gripper_open_width)
                 wp_start = wp_start_time_s[wp_index] or 0.0
@@ -1491,10 +1645,36 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
                     sim_time_s=sim_time_s,
                     active=False,
                 )
+            _append_timeseries(
+                phase="hold_enter",
+                pos_err_m=pos_error_norm,
+                ori_err_r=ori_err_rad,
+                tcp_pos=position,
+                obs_cube_pos=observed_cube_base,
+                sc_obj=sc_cbf,
+                ws_obj=ws_cbf,
+                cy_obj=cy_cbf,
+                cu_obj=cu_cbf,
+                qdot_norm_val=0.0,
+                qp_status_val="hold_zero",
+            )
             sim_time_s += dt
             continue
 
         if sim_time_s + 1e-12 >= max_sim_duration:
+            _append_timeseries(
+                phase="timeout",
+                pos_err_m=pos_error_norm,
+                ori_err_r=ori_err_rad,
+                tcp_pos=position,
+                obs_cube_pos=observed_cube_base,
+                sc_obj=sc_cbf,
+                ws_obj=ws_cbf,
+                cy_obj=cy_cbf,
+                cu_obj=cu_cbf,
+                qdot_norm_val=0.0,
+                qp_status_val="timeout",
+            )
             abort_reason = (
                 f"simulated_timeout: tempo maximo {max_sim_duration:.1f} s excedido "
                 f"no waypoint {wp_index} ({WAYPOINT_NAMES[wp_index]}), "
@@ -1589,6 +1769,19 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
                     sim_time_s=sim_time_s,
                     active=False,
                 )
+            _append_timeseries(
+                phase="qp_error",
+                pos_err_m=pos_error_norm,
+                ori_err_r=ori_err_rad,
+                tcp_pos=position,
+                obs_cube_pos=observed_cube_base,
+                sc_obj=sc_cbf,
+                ws_obj=ws_cbf,
+                cy_obj=cy_cbf,
+                cu_obj=cu_cbf,
+                qdot_norm_val=0.0,
+                qp_status_val=str(error),
+            )
             break
 
         control_steps += 1
@@ -1667,6 +1860,22 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
                 sim_time_s=sim_time_s,
                 active=family_active["cube"],
             )
+
+        _append_timeseries(
+            phase="controlling",
+            pos_err_m=pos_error_norm,
+            ori_err_r=ori_err_rad,
+            tcp_pos=position,
+            obs_cube_pos=observed_cube_base,
+            sc_obj=sc_cbf,
+            ws_obj=ws_cbf,
+            cy_obj=cy_cbf,
+            cu_obj=cu_cbf,
+            qdot_norm_val=float(
+                np.linalg.norm(np.asarray(result.model_velocity, dtype=float))
+            ),
+            qp_status_val=diag.status,
+        )
 
         # Integra qdot para avancar q.
         q = q + np.asarray(result.model_velocity, dtype=float) * dt
@@ -1757,7 +1966,7 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
             terminal_state.geometric_jacobian
         ).items()
     }
-    return {
+    payload = {
         "scenario_id": scenario.scenario_id,
         "scenario_index": scenario.index,
         "category": scenario.category,
@@ -1875,6 +2084,9 @@ def run_headless_scenario(config: HeadlessRunConfig) -> dict[str, Any]:
             "manipulability": terminal_manip,
         },
     }
+    if record_ts:
+        payload["timeseries"] = timeseries_rows
+    return payload
 
 
 def run_headless_batch(

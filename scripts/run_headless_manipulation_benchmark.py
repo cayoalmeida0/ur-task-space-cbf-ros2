@@ -46,6 +46,7 @@ from ur_cbf_control.headless_sim import (
     select_representative_matrix_scenarios,
     summarize_batch,
     write_json_atomic,
+    write_timeseries_csv_atomic,
 )
 from ur_cbf_control.scenario_matrix import (
     build_extreme_cbf_scenarios,
@@ -287,6 +288,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "com exatamente a mesma configuração (config_fingerprint)."
         ),
     )
+    parser.add_argument(
+        "--record-timeseries",
+        action="store_true",
+        help=(
+            "Opt-in (padrao desligado): registra serie temporal por passo "
+            "(t, waypoint, erro_pos, h das 4 CBFs, ||qdot||, status QP, elevacao/garra) "
+            "e salva CSV e JSON ao lado de --output."
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -326,6 +336,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             uaibot_distance_mode=args.uaibot_distance_mode,
             uaibot_distance_h=args.uaibot_distance_h,
             uaibot_distance_eps=args.uaibot_distance_eps,
+            record_timeseries=bool(args.record_timeseries),
             max_control_duration=args.max_duration,
             qp_time_limit=args.qp_time_limit,
             random_seed=args.seed,
@@ -511,7 +522,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         ) -> None:
             nonlocal executed_this_run
             global_idx = pending_indices[local_idx]
+            ts_rows = run_item.pop("timeseries", None)
             annotated = _annotate_run(global_idx, cfg_item, run_item)
+            if args.record_timeseries and ts_rows is not None and args.output is not None:
+                ts_dir = args.output.parent / f"{args.output.stem}_timeseries"
+                csv_path = write_timeseries_csv_atomic(
+                    ts_dir / f"{annotated['scenario_id']}.csv",
+                    ts_rows,
+                )
+                json_ts_path = write_json_atomic(
+                    ts_dir / f"{annotated['scenario_id']}.json",
+                    {
+                        "scenario_id": annotated["scenario_id"],
+                        "distance_backend": annotated.get("distance_backend"),
+                        "success": annotated["success"],
+                        "abort_reason": annotated.get("abort_reason"),
+                        "waypoints": annotated.get("waypoints"),
+                        "samples": len(ts_rows),
+                        "timeseries": ts_rows,
+                    },
+                )
+                annotated["timeseries_samples"] = len(ts_rows)
+                annotated["timeseries_csv"] = str(csv_path)
+                annotated["timeseries_json"] = str(json_ts_path)
+            elif ts_rows is not None:
+                annotated["timeseries_samples"] = len(ts_rows)
+                annotated["timeseries"] = ts_rows
             slots[global_idx] = annotated
             executed_this_run += 1
             completed_now = sum(1 for item in slots if item is not None)

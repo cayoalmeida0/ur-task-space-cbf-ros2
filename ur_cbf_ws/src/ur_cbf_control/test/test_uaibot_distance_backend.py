@@ -534,3 +534,55 @@ def test_yaml_launchers_and_headless_preserve_analytic_defaults_and_fingerprint(
     assert res["distance_backend"]["self_collision_distance_mode"] == "auto"
     assert res["distance_backend"]["uaibot_distance_h"] == pytest.approx(0.001)
     assert res["qp"]["infeasible_or_error_count"] == 0
+    assert "timeseries" not in res
+
+
+def test_headless_record_timeseries_opt_in_and_csv_export(tmp_path):
+    import csv
+    from ur_cbf_control.headless_sim import (
+        TIMESERIES_CSV_COLUMNS,
+        HeadlessRunConfig,
+        build_original_scenarios,
+        compute_run_config_fingerprint,
+        run_headless_scenario,
+        write_timeseries_csv_atomic,
+    )
+
+    pytest.importorskip("uaibot")
+    scenario = build_original_scenarios()[0]
+    fp_off = compute_run_config_fingerprint(
+        HeadlessRunConfig(scenario=scenario, record_timeseries=False)
+    )
+    fp_on = compute_run_config_fingerprint(
+        HeadlessRunConfig(scenario=scenario, record_timeseries=True)
+    )
+    assert fp_off != fp_on
+
+    res = run_headless_scenario(
+        HeadlessRunConfig(
+            scenario=scenario,
+            position_gain=3.0,
+            distance_backend="uaibot",
+            self_collision_distance_mode="auto",
+            uaibot_distance_mode="auto",
+            uaibot_distance_h=0.001,
+            uaibot_distance_eps=0.0005,
+            max_control_duration=0.3,
+            record_timeseries=True,
+        )
+    )
+    rows = res["timeseries"]
+    assert len(rows) >= 10
+    assert rows[0]["t_s"] == pytest.approx(0.0)
+    assert all(b["t_s"] > a["t_s"] for a, b in zip(rows, rows[1:]))
+    for col in TIMESERIES_CSV_COLUMNS:
+        assert col in rows[0]
+    assert rows[0]["qp_status"] == "solved"
+    assert rows[0]["h_cylinder_mm"] is not None
+
+    csv_path = write_timeseries_csv_atomic(tmp_path / "ts.csv", rows)
+    with csv_path.open("r", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        assert tuple(reader.fieldnames or ()) == TIMESERIES_CSV_COLUMNS
+        loaded = list(reader)
+    assert len(loaded) == len(rows)

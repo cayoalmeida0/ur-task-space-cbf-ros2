@@ -21,6 +21,34 @@ real: velocidades articulares em
 > cenários. No perfil `challenging`, os limites são `0,08 m/s` no espaço
 > cartesiano e `0,60 rad/s` nas juntas.
 
+## Estado atual — dez/2026
+
+- **Conjunto 10+3 validado:** 10 cenários robustos de manipulação (10/10
+  headless, tempo médio ≈33,7 s) e 3 cenários extremos onde as CBFs impedem a
+  tarefa com segurança (fronteira do workspace, mesa alta/alcance e mesa alta
+  interna). Representantes validados no Gazebo com verificação física do cubo
+  (captura, transporte e depósito submilimétrico).
+- **Distâncias diferenciáveis em todas as CBFs (opt-in):**
+  `distance_backend:=analytic|uaibot` (padrão `analytic`, comportamento
+  anterior preservado), com sobrescritas por CBF e parâmetros GAP
+  (`uaibot_distance_h`, `uaibot_distance_eps`). Com o backend UAIbot, o
+  cenário extremo interno deixa de ser inviável na largada e passa a equilíbrio
+  seguro; custo medido do ciclo das 4 CBFs ≈10,1–10,6 ms (orçamento de 20 ms a
+  50 Hz, microbenchmark).
+- **Branches:** `feature/cbf-formulation` (base), `feature/robustez-velocidade`
+  (robustez/velocidade + verificação do cubo),
+  `feature/distancias-diferenciaveis` (backend UAIbot) e marco funcional
+  `marco-funcional-gazebo-2026-12-17` para retorno seguro.
+- **Reproduzir:** benchmark headless com
+  `scripts/run_headless_manipulation_benchmark.py` (escrita incremental e
+  `--resume`); validação no Gazebo seguindo
+  [docs/ROTEIRO_VALIDACAO_GAZEBO.md](docs/ROTEIRO_VALIDACAO_GAZEBO.md).
+  Resultados e próximos passos em
+  [docs/ROBUSTEZ_VELOCIDADE_BENCHMARK.md](docs/ROBUSTEZ_VELOCIDADE_BENCHMARK.md),
+  [docs/DISTANCIAS_DIFERENCIAVEIS_ETAPA2.md](docs/DISTANCIAS_DIFERENCIAVEIS_ETAPA2.md)
+  e [docs/PROXIMOS_PASSOS_E_PLOTS.md](docs/PROXIMOS_PASSOS_E_PLOTS.md)
+  (figuras em `docs/figuras/`).
+
 ## Visão geral
 
 O Gazebo Harmonic é a planta e a fonte de estado na simulação. No hardware, essas
@@ -325,6 +353,10 @@ Gazebo e os launches instalados.
 - [Simulação, gripper, volumes visuais e ensaios](docs/SIMULATION.md)
 - [Formulação e escopo da CBF de autocolisão](docs/SELF_COLLISION_CBF.md)
 - [Preparação e segurança do robô real](docs/REAL_ROBOT.md)
+- [Benchmark de robustez e velocidade (10+3)](docs/ROBUSTEZ_VELOCIDADE_BENCHMARK.md)
+- [Distâncias diferenciáveis UAIbot — etapas 1 e 2](docs/DISTANCIAS_DIFERENCIAVEIS_ETAPA2.md)
+- [Roteiro de validação no Gazebo](docs/ROTEIRO_VALIDACAO_GAZEBO.md)
+- [Próximos passos, plots e revisão do texto](docs/PROXIMOS_PASSOS_E_PLOTS.md)
 - [Controle DLS/QP, proteções e metodologia](ur_cbf_ws/src/ur_cbf_control/README.md)
 - [Como contribuir](CONTRIBUTING.md)
 - [Histórico técnico de versões](VERSIONS.md)

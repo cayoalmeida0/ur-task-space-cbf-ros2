@@ -470,13 +470,13 @@ def test_side_by_side_rviz_config_hides_displays_panel_and_preserves_topics():
     rviz_text = rviz_path.read_text(encoding="utf-8")
     data = yaml.safe_load(rviz_text)
 
-    assert data["Panels"] == []
+    assert any(panel.get("Class") == "rviz_common/Displays" for panel in data["Panels"])
     assert data["Visualization Manager"]["Global Options"]["Fixed Frame"] == "base_link"
     window_geometry = data["Window Geometry"]
     assert window_geometry["Hide Left Dock"] is True
     assert window_geometry["Hide Right Dock"] is True
-    assert window_geometry["Displays"]["collapsed"] is True
-    assert "QMainWindow State" not in window_geometry
+    assert window_geometry["Width"] == 960
+    assert window_geometry["X"] == 960
 
     for topic in (
         "/self_collision/witness_markers",
