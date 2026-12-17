@@ -1,6 +1,344 @@
+## Revisao experimental 0.6.45 / controle 0.6.45 / bringup 0.3.24 — 30 de setembro de 2026
+
+- Corrige os endpoints visuais da mesa, cubo e caixa para partir da superfície
+  das esferas envolventes de cada volume do robô e terminar na superfície física
+  do obstáculo; CBFs e limites do QP permanecem iguais.
+- Faz a linha de workspace partir do proxy de colisão mais próximo da face
+  ativa e registra no log/JSON o volume e a distância volume-face. As seis CBFs
+  de workspace continuam atuando sobre a posição do TCP.
+- Adiciona testes de superfície dos witnesses e da transformação dos proxies
+  pelo modelo cinemático; corrige a documentação de contagem UR3e/RG2.
+
+## Revisao experimental 0.6.44 / controle 0.6.44 / bringup 0.3.24 — 30 de setembro de 2026
+
+- Corrige o witness da boundary: a linha azul termina na superficie fisica do
+  envelope, enquanto a margem permanece somente na barreira CBF; os resultados
+  tambem passam a registrar `d_workspace_min` separadamente de `h_workspace_min`.
+- Limita a linha diagnostica da caixa ao waypoint de colocacao e publica
+  `DELETEALL` nos demais waypoints, removendo witnesses antigos do RViz.
+- Torna o HOME inicial mais robusto, preservando x/y da pose capturada e
+  limitando sua altura a `manipulation_home_height=0,30 m`.
+- Atualiza os testes, a documentacao e os manifestos para a revisao `0.6.44`.
+
+## Revisao experimental 0.6.43 / controle 0.6.43 / bringup 0.3.23 — 30 de setembro de 2026
+
+- Ajusta a janela final da CBF do cubo para liberar C55--C58, os quatro
+  volumes móveis da RG2, permitindo que a garra alcance a pose de pega sem
+  remover a proteção da palma, dos punhos e do braço durante a aproximação.
+- Mantém a interrupção em caso de penetração antes da janela de contato e
+  registra a separação entre contato permitido e proteção do obstáculo.
+- Publica no RViz a mesa em `/table_collision/obstacle_marker` e a caixa de
+  deposito em `/drop_box/obstacle_marker`, além dos markers já existentes do
+  cubo e dos witness points.
+- Adiciona `PosePublisher` ao modelo dinamico `manipulation_cube` e faz a ponte
+  de `/model/manipulation_cube/pose` para o controlador, mantendo o marcador e
+  a CBF do cubo sincronizados depois da captura.
+- Separa os witness points por relacao: autocolisao, mesa, cubo, fronteira e
+  caixa. A caixa publica somente diagnostico monitor-only, sem bloquear o
+  waypoint de colocacao.
+- Atualiza as configuracoes RViz com os novos displays de fronteira e caixa.
+- Atualiza o resultado experimental para o esquema `2.0`.
+
+## Revisao experimental 0.6.41 / controle 0.6.41 / bringup 0.3.21 — 30 de setembro de 2026
+
+- Substitui o deslocamento linear dos volumes C55--C58 pela cadeia cinemática
+  calibrada da RG2, incluindo rotação e a associação correta dos lados direito
+  e esquerdo no frame DH.
+- Corrige as poses visuais dos volumes intermediários e das pontas no RViz para
+  coincidir com a geometria interna usada pela CBF.
+- Mantém todos os volumes protegidos pela CBF do cubo durante a aproximação e
+  libera os cilindros das pontas somente na janela final de contato configurada
+  por `cube_cbf_contact_activation_distance`.
+- Atualiza o resultado experimental para o esquema `1.9`.
+
+## Revisao experimental 0.6.40 / controle 0.6.40 / bringup 0.3.20 — 30 de setembro de 2026
+
+- Adiciona a CBF externa do cubo como obstaculo prismático axis-aligned durante
+  a aproximacao direta da garra, usando a mesma dilatacao conservadora por
+  esferas das primitivas do UR3e/RG2.
+- Mantem as duas pontas cilindricas da RG2 como pares de contato intencional,
+  excluindo `link_5_obj_6` e `link_5_obj_7` somente da CBF do cubo; palma,
+  punhos e caixas das falanges continuam protegidos.
+- Publica no RViz a caixa fisica, a margem adicional da CBF e os witness points
+  em `/cube_collision/obstacle_marker` e `/cube_collision/witness_markers`.
+- Inclui as restricoes do cubo no mesmo QP das CBFs de autocolisao, workspace e
+  mesa, registra diagnosticos no resultado experimental e atualiza o esquema
+  para `1.8`.
+
+## Revisao experimental 0.6.39 / controle 0.6.39 / bringup 0.3.19 — 30 de setembro de 2026
+
+- Faz os quatro volumes laterais da RG2 acompanharem a largura comandada no
+  modelo UAIbot usado pela CBF, preservando as oito primitivas da geometria
+  original e sincronizando a visualização do RViz com as juntas móveis da garra.
+- Fixa nos três launchers de manipulação a pose completa vertical com yaw
+  configurável (`manipulation_grasp_yaw`), mantendo os dedos paralelos às faces
+  do cubo axis-aligned e evitando uma pega sobre as arestas.
+- Mantém a mesa como cilindro estático em `enforce`, corrige a distância assinada
+  dentro do volume finito e registra no log a menor distância/barreira da mesa.
+- Atualiza o esquema do resultado experimental para `1.7` e mantém os volumes de
+  CBF ocultos no Gazebo por padrão.
+
+## Revisao experimental 0.6.38 / controle 0.6.38 / bringup 0.3.18 — 23 de setembro de 2026
+
+- Reduz a tarefa de manipulacao a tres waypoints semanticos: cubo, caixa e
+  HOME. O controlador vai diretamente ao cubo; a CBF do cilindro continua
+  protegendo os volumes do robo sem inserir aproximacao, elevacao ou retracao.
+- Define HOME como a pose inicial capturada apos a estabilizacao por padrao e
+  adiciona a opcao de uma posicao fixa no frame `base`.
+- Restaura para a RG2 os oito objetos do elo final da geometria original do
+  UAIbot (C51/C52, esfera, tres caixas e dois cilindros), mantendo as correcoes
+  geometricas ja validadas nos treze objetos do braco. O conjunto passa a ter
+  19 primitivas sincronizadas entre UAIbot, RViz e CBF.
+- Remove o link visual simplificado da RG2 do arquivo RViz e cadastra os seis
+  objetos adicionais da garra para evitar referências obsoletas no
+  `RobotModel`.
+- Fixa `show_cbf_volumes_gazebo=false` nos três launchers integrados; os volumes
+  continuam publicados no `robot_description` do RViz e ocultos no Gazebo.
+
+## Revisao experimental 0.6.37 / controle 0.6.37 / bringup 0.3.17 — 23 de setembro de 2026
+
+- Adiciona `task_control_mode:=position_vertical`, que controla a posição e a
+  inclinação do TCP mantendo a rotação em torno do eixo vertical livre.
+- Atualiza os três cenários de manipulação para manter a RG2 vertical durante
+  aproximação, pega, transporte e soltura, preservando a CBF do cilindro.
+
+## Revisao experimental 0.6.36 / controle 0.6.36 / bringup 0.3.16 — 23 de setembro de 2026
+
+- Adiciona o modo `task_control_mode:=position`, que deixa a orientação livre
+  durante a regulação posicional dos waypoints.
+- Registra `sigma_min`, número de condição e índice de Yoshikawa do Jacobiano
+  efetivamente controlado, sem impor ainda um limiar de manipulabilidade.
+- Modela a mesa como cilindro estático e adiciona CBF externa conservadora para
+  os volumes de colisão do UR3e/RG2.
+- Cria três launchers integrados com posições laterais/diagonais e alturas de
+  mesa de `0,15`, `0,20` e `0,25 m`; em cada caso o cubo é derivado da altura
+  da mesa e do tamanho do cubo. Os cenários usam margem cilíndrica de `0,01 m`
+  para manter a aproximação ao centro do cubo factível.
+
+## Revisao experimental 0.6.35 / controle 0.6.35 / bringup 0.3.16 — 23 de setembro de 2026
+
+- Reduz o limite inferior nominal do workspace de `z=0,05 m` para `z=0,02 m`,
+  mantendo margem de seguranca CBF de `0,05 m`; a barreira efetiva inferior
+  passa a ser `z=0,07 m`, permitindo o alvo de soltura em `z=0,08 m`.
+- Aumenta os limites do perfil `challenging` de `0,06 m/s` para `0,08 m/s` e
+  de `0,45 rad/s` para `0,60 rad/s`.
+
+## Revisao experimental 0.6.34 / controle 0.6.34 / bringup 0.3.16 — 23 de setembro de 2026
+
+- Reposiciona a caixa de deposito para `[-0,30, 0,18]` no frame `base_link`,
+  mantendo raio radial aproximadamente igual a `0,35 m`, como o cubo em
+  `[-0,35, 0]`, e separacao inicial aproximada de `0,187 m` entre os centros.
+- Aumenta moderadamente os limites do perfil `challenging` de `0,04 m/s` para
+  `0,06 m/s` e de `0,30 rad/s` para `0,45 rad/s`.
+
+## Revisao experimental 0.6.33 / controle 0.6.33 / bringup 0.3.15 — 23 de setembro de 2026
+
+- Move a caixa de deposito para x=-0,15 m e y=0 no frame base_link da cena, mantendo-a no mesmo lado do cubo para evitar a transferencia por tras da base.
+
+- Faz a elevacao pos-pega retornar ao mesmo ponto de aproximacao, ambos a 0,05 m acima do centro do cubo.
+
+- Reduz a altura de aproximacao de 0,10 m para 0,05 m, mantendo a mesa em 0,15 m, o cubo em z=0,17 m e a elevacao pos-pega em 0,22 m.
+
+- Reduz a altura de aproximacao do cubo de 0,20 m para 0,10 m, mantendo a mesa em 0,15 m, o cubo em z=0,17 m e a elevacao pos-pega em 0,22 m.
+
+- Reduz a altura da mesa de 0,30 m para 0,15 m, ajusta table_z para 0,075 m e mantém o cubo sobre a superfície em z=0,17 m.
+
+- Corrige a conversao das posicoes do cubo e da caixa entre `base_link` (cena
+  Gazebo) e `base` (referencial DH/UAIbot), invertendo X e Y na montagem atual.
+- Expõe `cube_position`, `drop_position` e `manipulation_object_frame` como
+  argumentos do launch para permitir novos cenarios sem editar o codigo.
+- Mantem o perfil `challenging` com limites de `0,04 m/s` e `0,30 rad/s`.
+- Corrige a interpretacao das listas YAML no arquivo de launch.
+- Exclui todas as combinacoes envolvendo `C52` (`link_5_obj_1`) das
+  restricoes de autocolisao, mantendo o volume visual no ultimo elo.
+- Afasta radialmente a mesa/cubo para `x=-0,35 m` e a caixa para `x=+0,30 m`,
+  preservando os demais eixos e alturas.
+- Aumenta a aproximação vertical do cubo para `0,20 m` e a elevação após a
+  pega para `0,22 m`, reduzindo o risco de contato da garra com a mesa.
+
+## Revisao experimental 0.6.19 / controle 0.6.19 / bringup 0.3.14 — 14 de setembro de 2026
+
+- adiciona o perfil `complex` com cinco waypoints cartesianos relativos e retorno
+  à posição inicial;
+- eleva, somente nesse perfil, os limites para `0,04 m/s` no espaço cartesiano e
+  `0,30 rad/s` nas juntas;
+- registra perfil, waypoints, índice por amostra e tempos de chegada no JSON
+  experimental de esquema 1.5;
+- preserva `trajectory_profile=simple` como comportamento padrão compatível.
+
 # Registro inicial de versoes
 
 Data da definicao do ambiente: 17 de julho de 2026.
+
+## Revisao experimental 0.6.14 / controle 0.6.14 / bringup 0.3.14 — 11 de setembro de 2026
+
+- Sincroniza as 15 primitivas finais do UR3e/RG2 entre o Xacro e o modelo
+  matematico utilizado pela CBF de autocolisao.
+- Preserva os dois witness points retornados por `UAIbot.Utils.compute_dist` e
+  publica pontos e segmentos em `/self_collision/witness_markers`.
+- Adiciona os modos de visualizacao `off`, `closest` e `all`, com cores verde,
+  amarela e vermelha determinadas pela distancia segura.
+- Inclui uma configuracao RViz que carrega automaticamente o `MarkerArray`.
+
+## Revisao experimental 0.6.13 / controle 0.6.13 / bringup 0.3.13 — 26 de agosto de 2026
+
+- Define no frame URDF `z=-0,030 m` em `c31` e `z=-0,050 m` em `c41`.
+- Aplica os mesmos ajustes às coordenadas DH do UAIbot, preservando todos os
+  outros origins, tipos, dimensoes, rotacoes, capsula RG2 e imagem Docker `0.2.0`.
+
+## Revisao experimental 0.6.12 / controle 0.6.12 / bringup 0.3.12 — 26 de agosto de 2026
+
+- Define no frame URDF `z=0` em `c31`, preservando `x=y=0`.
+- Define `z=0,050 m` em `c41` e `x=0` em `c42`, que permanece com `z=0`.
+- Aplica os mesmos ajustes às coordenadas DH do UAIbot, preservando todos os
+  outros origins, tipos, dimensoes, rotacoes, capsula RG2 e imagem Docker `0.2.0`.
+
+## Revisao experimental 0.6.11 / controle 0.6.11 / bringup 0.3.11 — 26 de agosto de 2026
+
+- Define no frame URDF `z=0,115 m` em `c11` e `z=0,050 m` em `c21`.
+- Define `z=0,050 m` em `c31`, `y=0,025 m` em `c32` e `z=0,010 m` em
+  `c41`, preservando os demais eixos desses objetos.
+- Define `z=-0,018 m` em `c52`; preserva `c22`, `c23`, `c42`, `c51`, tipos,
+  dimensoes, rotacoes e a capsula RG2.
+- Aplica as conversoes equivalentes aos frames DH do UAIbot e mantém a imagem
+  Docker `0.2.0`.
+
+## Revisao experimental 0.6.10 / controle 0.6.10 / bringup 0.3.10 — 26 de agosto de 2026
+
+- Define no frame URDF `z=0` em `c11`, `z=0,030 m` em `c21` e
+  `z=0,027 m` em `c22`, preservando `z=0,025 m` em `c23`.
+- Define `z=-0,020 m` em `c31`, `y=0,020 m` em `c32`, `z=-0,010 m` em
+  `c41` e `z=0` em `c42`; preserva os demais eixos desses objetos.
+- Mantém `c51` inalterado e preserva `z=-0,015 m` em `c52`.
+- Aplica as conversoes equivalentes aos frames DH do UAIbot, mantendo tipos,
+  dimensoes, rotacoes, capsula RG2 e imagem Docker `0.2.0`.
+
+## Revisao experimental 0.6.9 / controle 0.6.9 / bringup 0.3.9 — 26 de agosto de 2026
+
+- Define no frame URDF `z=0,020 m` em `c21`, `z=0,0225 m` em `c22` e
+  preserva `z=0,025 m` em `c23`.
+- Define `x=y=0; z=0,020 m` em `c31` e preserva `x=y=0` em `c32`.
+- Preserva `c51` em `xyz=(0; 0; -0,020) m` e define `z=-0,015 m` em `c52`.
+- Aplica as mesmas poses ao Xacro e às matrizes DH do modelo UAIbot, preservando
+  tipos, dimensoes, rotacoes, capsula RG2 e imagem Docker `0.2.0`.
+
+## Revisao experimental 0.6.8 / controle 0.6.8 / bringup 0.3.8 — 26 de agosto de 2026
+
+- Preserva `z=0,025 m` em `c21/c22/c23` e `x=0` em `c21`.
+- Retorna `c31` para `y=z=0` e `c32` para `y=0` no frame URDF.
+- Define o origin de `c51` como `xyz=(0; 0; -0,02) m` e `z=-0,018 m` em `c52`.
+- Aplica as mesmas poses ao Xacro e às matrizes DH do modelo UAIbot, preservando
+  tipos, dimensoes, rotacoes, capsula RG2 e imagem Docker `0.2.0`.
+
+## Revisao experimental 0.6.7 / controle 0.6.7 / bringup 0.3.7 — 26 de agosto de 2026
+
+- Define `x=0` em `c21`, preservando seu ajuste anterior `z=0,025 m`.
+- Define `y=0,01 m` em `c31` e `y=0,04 m` em `c32`; `c31` permanece com
+  `z=0`.
+- Define `z=0` em `c51` e preserva `c52` na pose original restaurada.
+- Aplica as mesmas poses ao Xacro e às matrizes DH do modelo UAIbot, preservando
+  tipos, dimensoes, rotacoes, capsula RG2 e imagem Docker `0.2.0`.
+
+## Revisao experimental 0.6.6 / controle 0.6.6 / bringup 0.3.6 — 26 de agosto de 2026
+
+- Define `z=0,025 m` nos origins URDF de `c21`, `c22` e `c23`.
+- Define `z=0` em `c31` e `y=0` em `c32`, incluindo a conversao correspondente
+  das componentes DH usadas pelo modelo matematico.
+- Restaura `c52` integralmente para a pose original da fabrica UAIbot fixada.
+- Preserva tipos, dimensoes, rotacoes, capsula RG2, imagem Docker `0.2.0` e modo
+  CBF padrao `off`.
+
+## Revisao experimental 0.6.5 / controle 0.6.5 / bringup 0.3.5 — 26 de agosto de 2026
+
+- Parte das 13 primitivas originais do UR3e restauradas na revisao `0.6.4`.
+- Define `z=0` exclusivamente em `c21`, `c22`, `c23` e `c52`, preservando
+  coordenadas `x/y`, rotacoes, tipos e dimensoes originais.
+- Aplica os quatro deslocamentos simultaneamente ao modelo matematico UAIbot e
+  ao Xacro usado no RViz/Gazebo.
+- Mantem a capsula RG2, a imagem Docker `0.2.0` e o modo CBF padrao `off`.
+
+## Revisao experimental 0.6.4 / controle 0.6.4 / bringup 0.3.4 — 26 de agosto de 2026
+
+- Restaura `c0` a `c52` para os tipos, matrizes e dimensoes exatos da fabrica
+  UR3e do UAIbot 1.2.7 fixada no commit `1acb5ed`.
+- Remove todos os ajustes experimentais de centro, raio e comprimento aplicados
+  ao cotovelo e aos punhos nas revisoes `0.6.2` e `0.6.3`.
+- Aplica a mesma restauracao ao Xacro após a conversao rigida dos frames DH para
+  os frames URDF, preservando equivalencia visual e matematica.
+- Mantem somente a substituicao da garra generica pela capsula RG2 do projeto.
+- Mantem a imagem Docker `0.2.0` e o modo CBF padrao `off`.
+
+## Revisao experimental 0.6.3 / controle 0.6.3 / bringup 0.3.3 — 26 de agosto de 2026
+
+- Centraliza `c21` no cotovelo e amplia seu raio para os `0,060 m` oficiais.
+- Estende `c23` por `0,10405 m`, cobrindo continuamente do `elbow_offset` ate
+  o centro de `wrist_1_link`.
+- Centraliza `c31` e `c41` nos dois corpos de punho assinalados na validacao
+  visual e estende `c32` por todo o vao oficial de `0,08535 m`.
+- Mantem uma folga positiva entre `c23` e os objetos do elo 4 para que a
+  cobertura ampliada nao produza autocolisao estrutural falsa.
+- Aplica exatamente as mesmas poses e dimensoes ao Xacro e ao modelo UAIbot,
+  preservando 13 primitivas no braco e a capsula simplificada da RG2.
+- Mantem a imagem Docker `0.2.0` e o modo CBF padrao `off`.
+
+## Revisao experimental 0.6.2 / controle 0.6.2 / bringup 0.3.2 — 26 de agosto de 2026
+
+- Substitui a chamada defeituosa a `Robot.compute_dist_auto` no modo Python por
+  um avaliador pertencente ao projeto, que preserva os mesmos pares nao
+  adjacentes e usa `UAIbot.Utils.compute_dist` para pontos, distancias e
+  Jacobianos.
+- Trata explicitamente os quatro retornos documentados por `Utils.compute_dist`;
+  o UAIbot 1.2.7 tentava desempacota-los em tres valores e interrompia o primeiro
+  ciclo do modo `monitor`.
+- Mantem o wheel UAIbot intacto e adiciona uma regressao especifica para o
+  contrato de quatro retornos da dependencia fixada.
+- Realinha em `23 mm` os objetos `c21` e `c22` do antebraco: a coordenada local
+  passa de `z=0,050 m` para o `elbow_offset=0,027 m` da descricao oficial UR3e.
+- Aplica o mesmo realinhamento na tabela matematica e no Xacro, preservando a
+  equivalencia entre as distancias calculadas e os volumes transparentes.
+- Esclarece que `make test-cbf-motion` deve ser executado no host, em um segundo
+  terminal, enquanto `make sim` permanece ativo.
+- Mantem a imagem Docker `0.2.0` e o modo CBF padrao `off`.
+
+## Revisao experimental 0.6.1 / controle 0.6.1 / bringup 0.3.1 — 21 de agosto de 2026
+
+- Mantem 13 primitivas da fabrica UAIbot para base, braco, antebraco e pulsos
+  do UR3e, com os mesmos tipos, dimensoes e transformacoes da revisao anterior.
+- Remove os seis objetos da garra generica UAIbot e restaura a aproximacao da
+  RG2 como uma capsula de tres objetos: cilindro e duas esferas.
+- Aplica essa geometria corrigida diretamente a `Link._col_objects` logo apos a
+  criacao do UR3e, fazendo `compute_dist_auto` calcular distancias e Jacobianos
+  sobre o mesmo modelo exibido pelo Xacro.
+- Valida primeiro as 19 primitivas da dependencia fixada e, depois da troca, as
+  16 primitivas do projeto; qualquer divergencia interrompe a inicializacao.
+- Restringe os modos de autocolisao `monitor` e `enforce` a combinacao
+  `ur3e + rg2` enquanto outros conjuntos nao possuirem geometria propria.
+- Mantem a imagem Docker `0.2.0` e o modo CBF padrao `off` durante o ajuste
+  visual e a validacao temporal do novo modelo.
+
+## Revisao experimental 0.6.0 / controle 0.6.0 / bringup 0.3.0 — 21 de agosto de 2026
+
+- Formula a primeira CBF cinemática de autocolisao como
+  `J_d qdot >= -gamma (d-d_safe)` para pares nao adjacentes.
+- Generaliza o QP OSQP para desigualdades CBF, preservando limites articulares,
+  warm start, diagnostico de restricoes ativas e verificacao de viabilidade.
+- Adiciona os modos `off`, `monitor` e `enforce`; o padrao permanece `off` ate a
+  validacao geometrica e temporal no container.
+- Usa explicitamente `compute_dist_auto` do UAIbot em modo Python e registra a
+  origem da geometria, o par mais proximo, a distancia e o valor da barreira.
+- Substitui as nove aproximacoes visuais anteriores pelas mesmas 19 primitivas
+  da fabrica UR3e do UAIbot: 14 cilindros, duas esferas e tres caixas.
+- Converte as matrizes dos frames DH para os frames de elo da descricao oficial
+  Jazzy e adiciona regressao para nomes, tipos, poses e dimensoes dos 19 objetos.
+- Valida o wheel UAIbot em tempo de execucao e interrompe o modo de autocolisao
+  se contagem, tipo, matriz ou dimensao divergir da copia visual versionada.
+- Remove a capsula RG2 separada: a visualizacao distal passa a exibir a mesma
+  garra generica usada pelo calculo, evitando sobreposicao de modelos distintos.
+- Registra que a coerencia visual/matematica nao certifica fidelidade dimensional
+  da garra generica UAIbot em relacao a RG2 fisica; esta revisao ainda nao esta
+  liberada para o robo real.
+- Atualiza o esquema experimental para `1.4` e adiciona testes da formulacao,
+  conversao das distancias e integracao das desigualdades no QP.
 
 ## Revisao de consolidacao 0.5.7 — 21 de agosto de 2026
 
@@ -343,3 +681,68 @@ registra todas as dependencias Python efetivamente instaladas.
 - Pacotes ROS instalados por APT recebem atualizacoes compatíveis com Jazzy durante a
   construcao. Para cada campanha experimental, deve-se arquivar tambem a saida de
   `apt list --installed` e o identificador da imagem Docker utilizada.
+## Revisao experimental 0.6.15 / controle 0.6.15 / bringup 0.3.14 — 11 de setembro de 2026
+
+- introduz uma matriz parametrizada de colisões permitidas por meio de
+  `self_collision_excluded_pairs`;
+- exclui `link_3_obj_1__link_5_obj_0` (`C32` × `C51`), identificado
+  experimentalmente como par estrutural com `d=0,0152 m < d_safe=0,0300 m`;
+- registra a lista de exclusões no JSON de cada ensaio para garantir
+  rastreabilidade e reprodutibilidade.
+## Revisao experimental 0.6.16 / controle 0.6.16 / bringup 0.3.14 — 11 de setembro de 2026
+
+- acrescenta `link_2_obj_2__link_4_obj_1` (`C23` × `C42`) à matriz de
+  colisões permitidas;
+- fundamenta a exclusão no ensaio `cbf_monitor_acm_002`, no qual a distância
+  permaneceu entre `0,0182 m` e `0,0185 m` durante toda a trajetória, abaixo de
+  `d_safe=0,0300 m` por proximidade estrutural da cadeia.
+## Revisao experimental 0.6.17 / controle 0.6.17 / bringup 0.3.14 — 11 de setembro de 2026
+
+- acrescenta `link_3_obj_0__link_5_obj_0` (`C31` × `C51`) à matriz de
+  colisões permitidas;
+- fundamenta a exclusão no ensaio `cbf_monitor_acm_003`, cuja distância
+  permaneceu entre `0,0267 m` e `0,0271 m` durante a trajetória, ligeiramente
+  abaixo de `d_safe=0,0300 m` por proximidade estrutural da cadeia.
+## Revisao experimental 0.6.18 / controle 0.6.18 / bringup 0.3.14 — 11 de setembro de 2026
+
+- acrescenta `link_2_obj_2__link_4_obj_0` (`C23` × `C41`) à matriz de
+  colisões permitidas;
+- fundamenta a exclusão no ensaio `cbf_monitor_acm_004`, cuja distância
+  permaneceu entre `0,0287 m` e `0,0288 m` durante toda a trajetória, abaixo de
+  `d_safe=0,0300 m` por proximidade estrutural do punho.
+## Revisao experimental 0.6.20 / controle 0.6.20 / bringup 0.3.14 — 14 de setembro de 2026
+
+- adiciona o perfil `challenging` sem alterar os perfis `simple` e `complex`;
+- percorre regiões mais baixas e próximas ao eixo da base, alternando entre
+  `X+` e `X-`, para exigir maior reconfiguração cinemática;
+- mantém os limites validados de `0,04 m/s` e `0,30 rad/s` e retorna à posição
+  inicial no quinto waypoint.
+
+## Revisao experimental 0.6.21 / controle 0.6.21 / bringup 0.3.14 — 15 de setembro de 2026
+
+- adiciona seis restrições CBF parametrizadas para o envelope cartesiano no frame
+  `base`, com margem de segurança e ganho configuráveis;
+- publica o envelope como linhas finas em `/workspace/boundary_markers` e o inclui
+  automaticamente nas configurações do RViz;
+- mantém os volumes primitivos disponíveis no `robot_description` do RViz, mas os
+  remove por padrão da descrição enviada ao Gazebo, que passa a representar apenas
+  a planta física simulada.
+
+## Revisao experimental 0.6.22 / controle 0.6.22 / bringup 0.3.14 — 15 de setembro de 2026
+
+- reduz o envelope cartesiano para `x=[-0,45; 0,45] m`, `y=[-0,55; 0,55] m`
+  e `z=[0,05; 0,90] m`, aproximando o limite inferior do piso e restringindo
+  as direções laterais;
+- expõe o Jacobiano geométrico completo `J=[J_v;J_omega]` no estado cinemático;
+- habilita o controle de pose como padrão, mantendo a orientação estabilizada
+  durante os waypoints e preservando o modo translacional por compatibilidade.
+
+## Revisao experimental 0.6.23 / controle 0.6.23 / bringup 0.3.15 — 15 de setembro de 2026
+
+- adiciona uma cena Gazebo Harmonic parametrizada com mesa cilíndrica, cubo
+  dinâmico de `40 mm` e caixa aberta de `80×80×40 mm`;
+- integra a sequência experimental `aproximação → descida → pega → elevação →
+  transferência → soltura → retração` com comando físico da RG2;
+- mantém a política experimental de não testar factibilidade antes da execução:
+  posições de cubo fora do envelope são enviadas ao controlador e devem revelar
+  a atuação das CBFs de workspace.

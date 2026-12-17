@@ -6,11 +6,20 @@ distância diferenciáveis. A mesma interface comanda a planta simulada e o rob�
 real: velocidades articulares em
 `/forward_velocity_controller/commands`.
 
-> **Estado atual — revisão de projeto 0.5.7:** infraestrutura Docker `0.2.0`,
-> `ur_cbf_bringup` `0.2.4` e `ur_cbf_control` `0.5.1`. O controlador nominal
-> opera por DLS ou QP com limites de velocidade. A formulação das CBFs ainda é o
-> próximo marco; os volumes geométricos já podem ser inspecionados no RViz e no
-> Gazebo.
+> **Estado atual — revisão experimental 0.6.45:** infraestrutura Docker `0.2.0`,
+> `ur_cbf_bringup` `0.3.24` e `ur_cbf_control` `0.6.45`. A tarefa de
+> manipulação pick-and-place usa exatamente três alvos cartesianos: cubo,
+> caixa e HOME. Não são inseridos waypoints explícitos de aproximação,
+> elevação ou retração; as CBFs da mesa e do cubo protegem o deslocamento direto
+> até o alvo. As CBFs de autocolisão e de fronteira do workspace permanecem no modo
+> `enforce`. A cena usa mesa de altura `0,15 m`, cubo em `[-0,35, 0, 0,17]` e
+> caixa em `[-0,30, 0,18]`, no frame `base_link`. O HOME padrão preserva x/y da
+> pose inicial capturada, mas limita sua altura a `0,30 m`. A pose da pega usa orientação vertical com yaw
+> fixo, mantendo os dedos paralelos às faces do cubo. Os quatro volumes laterais
+> da RG2 acompanham a abertura comandada tanto no RViz quanto na geometria usada
+> pela CBF. A mesa é um obstáculo cilíndrico finito e fica em `enforce` nos três
+> cenários. No perfil `challenging`, os limites são `0,08 m/s` no espaço
+> cartesiano e `0,60 rad/s` nas juntas.
 
 ## Visão geral
 
@@ -37,9 +46,34 @@ flowchart TD
 - OnRobot RG2/RG6 no RViz e no Gazebo, com backend real Modbus;
 - interface comum da gripper em `/finger_width_controller/commands`;
 - controle cartesiano nominal por DLS ou QP com OSQP 1.1.3;
+- formulação de autocolisão `J_d qdot >= -gamma (d-d_safe)` integrada ao QP;
+- CBF de fronteira do workspace com seis restrições cartesianas axis-aligned;
+- CBF externa para o cilindro da mesa, aplicada aos volumes de colisão do robô;
+- CBF externa prismática para o cubo, protegendo todos os volumes durante a
+  aproximação e liberando os quatro volumes móveis da RG2 (C55--C58) somente na
+  janela final de contato; palma, punho e braço continuam protegidos;
+- tarefa física simulada de pick-and-place com comando da garra RG2;
+- pose vertical com yaw fixo para alinhar os dedos às faces do cubo;
+- métricas de manipulabilidade (`sigma_min`, condição e índice de Yoshikawa)
+  registradas em cada amostra;
+- witness points de autocolisão e marcadores da fronteira do workspace no RViz;
+- witness points da mesa em `/cylinder_collision/witness_markers` no RViz;
+- volume da mesa em `/table_collision/obstacle_marker` e volume visual da caixa
+  em `/drop_box/obstacle_marker` no RViz;
+- volume do cubo em `/cube_collision/obstacle_marker` e witness points em
+  `/cube_collision/witness_markers` no RViz;
+- pose real do modelo `manipulation_cube` publicada em
+  `/model/manipulation_cube/pose`; o volume do cubo no RViz e a avaliacao da
+  CBF acompanham o objeto capturado, com fallback para `cube_position` enquanto
+  a pose dinamica ainda nao chegou;
+- linhas de distancia separadas para autocolisao, mesa, cubo e fronteira mais
+  proxima; a linha da caixa de deposito aparece somente durante o waypoint de
+  colocacao, e e diagnostica, sem ser inserida no QP;
 - TCP controlado em `gripper_tcp`, no centro dos dedos fechados;
 - watchdogs, comando nulo em falhas e ensaios explicitamente armados;
-- volumes visuais do UR3e/RG2 que acompanharão a futura geometria das CBFs;
+- 19 primitivas visuais do modelo UAIbot corrigido, incluindo os oito volumes
+  originais da RG2; as caixas e pontas laterais acompanham a cadeia física e o
+  fechamento da garra;
 - resultados experimentais em JSON com parâmetros, versões, seed e métricas.
 
 ### Escopo dos modelos
@@ -49,7 +83,9 @@ flowchart TD
 | Bringup ROS/Gazebo | `ur_type` é parametrizado; UR3e é o padrão |
 | Gripper | RG2 consolidada; RG6 disponível para comparação |
 | Adaptador cinemático UAIbot | UR3e implementado e validado |
-| Volumes visuais para CBF | dimensões atuais específicas do UR3e com RG2 |
+| CBF de autocolisão | validada em simulação nos modos `monitor` e `enforce` |
+| CBF de workspace | validada com limite inferior ajustado para a soltura |
+| Volumes visuais para CBF | 11 primitivas do braço UR3e + 8 primitivas da RG2 |
 | Hardware real | UR via `ur_robot_driver`; RG2 via driver OnRobot |
 
 Modelos sem adaptador ou geometria explícita são recusados, em vez de receberem
@@ -116,14 +152,14 @@ ros2 topic pub --once /finger_width_controller/commands \
   std_msgs/msg/Float64MultiArray "{data: [0.02]}"
 ```
 
-Para inspecionar o movimento dos volumes visuais em três juntas, execute no
-host:
+Para inspecionar o movimento dos volumes visuais em três juntas, mantenha
+`make sim` ativo e execute no host, em um segundo terminal:
 
 ```bash
 make test-cbf-motion
 ```
 
-Para manter os volumes no RViz e ocultá-los somente no Gazebo:
+Os volumes ficam visíveis no RViz e ocultos no Gazebo por padrão:
 
 ```bash
 make down
@@ -138,8 +174,130 @@ ros2 launch ur_cbf_control cartesian_position.launch.py \
   onrobot_type:=rg2 \
   controller_mode:=qp \
   experiment_id:=cartesian_qp_ur3e_001 \
+execute_test:=true
+```
+
+### Ensaio de manipulação pick-and-place validado
+
+Com a simulação ativa e após entrar no container com `make shell`:
+
+```bash
+ros2 launch ur_cbf_control cartesian_position.launch.py \
+  ur_type:=ur3e \
+  onrobot_type:=rg2 \
+  task_type:=manipulation \
+  trajectory_profile:=challenging \
+  task_control_mode:=pose \
+  orientation_target_mode:=vertical_yaw \
+  manipulation_grasp_yaw:=0.0 \
+  controller_mode:=qp \
+  self_collision_cbf_mode:=enforce \
+  workspace_cbf_mode:=enforce \
+  cylinder_cbf_mode:=enforce \
+  cube_cbf_mode:=enforce \
+  cube_size:=0.04 \
+  cube_safe_distance:=0.005 \
+  cube_cbf_excluded_pairs:="['link_5_obj_4', 'link_5_obj_5', 'link_5_obj_6', 'link_5_obj_7']" \
+  self_collision_witness_mode:=closest \
+  cube_witness_mode:=closest \
+  manipulation_object_frame:=base_link \
+  cube_position:="[-0.35, 0.0, 0.17]" \
+  drop_position:="[-0.30, 0.18]" \
+  manipulation_home_mode:=initial \
+  max_control_duration:=120.0 \
+  max_wall_control_duration:=600.0 \
+  experiment_id:=pick_place_equal_radius_fast_boundary02_001 \
   execute_test:=true
 ```
+
+Para manter os volumes de colisão visíveis no RViz, mas ocultos no Gazebo:
+
+```bash
+CBF_VOLUMES=true CBF_VOLUMES_GAZEBO=false make sim
+```
+
+O ensaio registra três chegadas — cubo, caixa e HOME — no resultado experimental
+em JSON no diretório `/workspace/results`. Ao chegar ao cubo a RG2 fecha; ao
+chegar à caixa ela abre; o terceiro alvo retorna à pose HOME.
+
+### Três cenários de teste
+
+Os launchers abaixo iniciam a cena Gazebo e o controlador com os parâmetros
+coerentes entre si. Cada execução tem somente `cubo -> caixa -> HOME`. Eles usam
+`task_control_mode:=pose` e `orientation_target_mode:=vertical_yaw`, portanto a
+garra mantém o eixo vertical e o yaw fixado em `0` rad, alinhado às faces do
+cubo axis-aligned. A mesa é tratada como um cilindro de colisão com margem de
+`0,01 m` e CBF em `enforce`; o cubo também é tratado como uma caixa axis-aligned
+de `0,04 m`, com margem adicional de `0,005 m` e CBF em `enforce`. Os quatro
+volumes móveis da RG2 permanecem protegidos durante a aproximação e só são
+excluídos nos últimos `0,06 m` do alvo, para permitir o contato intencional da
+pega; palma, punho e braço continuam protegidos. A altura do cubo é sempre
+`table_height + cube_size/2`.
+
+| Launcher | Mesa/cubo no `base_link` | Altura | Caixa no `base_link` |
+|---|---:|---:|---:|
+| `manipulation_scenario_01` | `[-0,35, 0,00]` | `0,15 m` | `[-0,30, 0,18]` |
+| `manipulation_scenario_02` | `[-0,28, -0,20]` | `0,20 m` | `[-0,10, 0,33]` |
+| `manipulation_scenario_03` | `[-0,18, 0,26]` | `0,25 m` | `[0,16, -0,27]` |
+
+Com a imagem em execução, use um único cenário por vez:
+
+```bash
+ros2 launch ur_cbf_bringup manipulation_scenario_01.launch.py
+ros2 launch ur_cbf_bringup manipulation_scenario_02.launch.py
+ros2 launch ur_cbf_bringup manipulation_scenario_03.launch.py
+```
+
+Os resultados registram a menor singularidade `sigma_min` e o maior número de
+condição observados. Nesta revisão a manipulabilidade é critério diagnóstico,
+não uma restrição adicional do QP. A CBF do cilindro e a CBF prismática do cubo
+protegem o caminho direto. O cubo continua sendo o alvo intencional da pega;
+somente os quatro volumes móveis da RG2 podem estabelecer o contato final
+permitido, depois da aproximação segura.
+
+### Organização das linhas de distância no RViz
+
+No modo padrão `closest`, o controlador publica uma linha para a relação mais
+crítica de cada família ativa:
+
+| Relação | Tópico | Semântica |
+|---|---|---|
+| Autocolisão | `/self_collision/witness_markers` | par de volumes do robô mais próximo |
+| Mesa | `/cylinder_collision/witness_markers` | volume do robô até o cilindro da mesa |
+| Cubo | `/cube_collision/witness_markers` | volume do robô até o cubo real |
+| Fronteira | `/workspace/boundary_witness_markers` | superfície do proxy mais próximo até a face física ativa |
+| Caixa | `/drop_box/witness_markers` | distância monitorada somente no waypoint da caixa |
+
+Os modos `all` continuam disponíveis para autocolisão, mesa, cubo e caixa. A
+caixa permanece `monitor-only`: ela é exibida e medida somente durante o
+waypoint de colocação, mas não entra nas restrições do QP, permitindo que o
+destino seja atingido. A linha da fronteira termina na superfície geométrica
+real; a margem da CBF continua aparecendo numericamente como a diferença entre
+`d_workspace_min` e `h_workspace_min`.
+O marcador do cubo recebe a pose do Gazebo e também muda de orientação; por isso
+ele acompanha a pega depois que o cubo deixa a posição inicial.
+
+Para comparar com orientação 6D completamente fixa, use o launcher genérico e
+`task_control_mode:=pose orientation_target_mode:=vertical_yaw
+manipulation_grasp_yaw:=0.0`. Para a configuração posicional sem restrição
+angular, use `task_control_mode:=position`.
+
+### Diagnóstico do RobotModel no RViz
+
+O display `RobotModel` utiliza o tópico `/robot_description` publicado pelo
+`robot_state_publisher` e o frame fixo `base_link`. As configurações do RViz
+usam durabilidade `Transient Local`, necessária para que a descrição seja
+recebida mesmo quando o RViz inicia após o publicador.
+
+Para verificar a publicação dentro do container:
+
+```bash
+ros2 topic info /robot_description -v
+```
+
+Deve existir um publicador associado ao `robot_state_publisher`. Após atualizar
+o projeto, é necessário reconstruir o workspace e reiniciar a simulação para
+carregar a configuração corrigida do RViz.
 
 Os procedimentos completos, critérios de aprovação e convenções de frames estão
 no [guia da simulação](docs/SIMULATION.md) e na
@@ -165,6 +323,7 @@ Gazebo e os launches instalados.
 
 - [Instalação, configuração, build e diagnóstico](docs/SETUP.md)
 - [Simulação, gripper, volumes visuais e ensaios](docs/SIMULATION.md)
+- [Formulação e escopo da CBF de autocolisão](docs/SELF_COLLISION_CBF.md)
 - [Preparação e segurança do robô real](docs/REAL_ROBOT.md)
 - [Controle DLS/QP, proteções e metodologia](ur_cbf_ws/src/ur_cbf_control/README.md)
 - [Como contribuir](CONTRIBUTING.md)

@@ -11,7 +11,7 @@ x-ur-cbf-common: &ur-cbf-common
   stdin_open: true
   tty: true
   environment:
-    AUTO_BUILD: missing
+    AUTO_BUILD: ${AUTO_BUILD:-missing}
     DISPLAY: ${DISPLAY}
     QT_X11_NO_MITSHM: "1"
     LIBGL_ALWAYS_SOFTWARE: ${LIBGL_ALWAYS_SOFTWARE:-1}
@@ -23,7 +23,8 @@ x-ur-cbf-common: &ur-cbf-common
     ONROBOT_IP: ${ONROBOT_IP:-192.168.1.1}
     ONROBOT_PORT: ${ONROBOT_PORT:-502}
     CBF_VOLUMES: ${CBF_VOLUMES:-true}
-    CBF_VOLUMES_GAZEBO: ${CBF_VOLUMES_GAZEBO:-true}
+    CBF_VOLUMES_GAZEBO: ${CBF_VOLUMES_GAZEBO:-false}
+    RVIZ_HIDE_DISPLAYS: ${RVIZ_HIDE_DISPLAYS:-false}
   volumes:
     - ..:/workspace:rw
     - /tmp/.X11-unix:/tmp/.X11-unix:rw
@@ -44,6 +45,9 @@ services:
       - simulation.launch.py
       - ur_type:=${UR_TYPE:-ur3e}
       - onrobot_type:=${ONROBOT_TYPE:-rg2}
+      - show_cbf_volumes:=${CBF_VOLUMES:-true}
+      - show_cbf_volumes_gazebo:=${CBF_VOLUMES_GAZEBO:-false}
+      - rviz_hide_displays:=${RVIZ_HIDE_DISPLAYS:-false}
 
   ur_cbf_real:
     <<: *ur-cbf-common

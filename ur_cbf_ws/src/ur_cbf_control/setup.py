@@ -6,7 +6,7 @@ package_name = "ur_cbf_control"
 
 setup(
     name=package_name,
-    version="0.5.1",
+    version="0.6.45",
     packages=find_packages(exclude=["test"]),
     data_files=[
         ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
@@ -29,6 +29,8 @@ setup(
             "ur_cbf_control.cartesian_position_test:main",
             "joint_velocity_pulse_test = "
             "ur_cbf_control.joint_velocity_pulse_test:main",
+            "manipulation_scenario_matrix = "
+            "ur_cbf_control.scenario_matrix:main",
         ],
     },
 )

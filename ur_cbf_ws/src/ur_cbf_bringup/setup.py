@@ -5,14 +5,16 @@ package_name = "ur_cbf_bringup"
 
 setup(
     name=package_name,
-    version="0.2.4",
+    version="0.3.24",
     packages=find_packages(exclude=["test"]),
     data_files=[
         ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
         (f"share/{package_name}", ["package.xml"]),
         (f"share/{package_name}/config", glob("config/*.yaml")),
+        (f"share/{package_name}/rviz", glob("rviz/*.rviz")),
         (f"share/{package_name}/launch", glob("launch/*.launch.py")),
         (f"share/{package_name}/urdf", glob("urdf/*.xacro")),
+        (f"share/{package_name}/worlds", glob("worlds/*.xacro")),
     ],
     install_requires=["setuptools"],
     extras_require={

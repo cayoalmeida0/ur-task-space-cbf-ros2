@@ -74,4 +74,34 @@ def test_environment_migration_preserves_local_values(tmp_path):
     assert values["ROS_DOMAIN_ID"] == "77"
     assert values["ONROBOT_CONNECTION_TYPE"] == "serial"
     assert values["CBF_VOLUMES"] == "true"
-    assert values["CBF_VOLUMES_GAZEBO"] == "true"
+    assert values["CBF_VOLUMES_GAZEBO"] == "false"
+
+
+def test_environment_migration_resets_stale_gazebo_cbf_volumes(tmp_path):
+    target = tmp_path / ".env"
+    target.write_text(
+        "IMAGE_TAG=0.2.0\n"
+        "ONROBOT_TYPE=rg2\n"
+        "CBF_VOLUMES=true\n"
+        "CBF_VOLUMES_GAZEBO=true\n"
+        "ROBOT_IP=10.0.0.20\n",
+        encoding="utf-8",
+    )
+
+    subprocess.run(
+        [
+            str(REPOSITORY_ROOT / "scripts" / "sync_env.sh"),
+            str(target),
+            str(REPOSITORY_ROOT / ".env.example"),
+        ],
+        check=True,
+    )
+    values = dict(
+        line.split("=", 1)
+        for line in target.read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#")
+    )
+
+    assert values["CBF_VOLUMES"] == "true"
+    assert values["CBF_VOLUMES_GAZEBO"] == "false"
+    assert values["ROBOT_IP"] == "10.0.0.20"
