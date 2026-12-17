@@ -16,8 +16,73 @@ cartesian_position_test:
       - wrist_3_joint
     uaibot_mode: auto
     onrobot_type: rg2
+    task_type: cartesian
+    trajectory_profile: simple
     target_offset: [0.0, 0.0, 0.01]
     position_gains: [1.0, 1.0, 1.0]
+    # Opt-in: ganhos de posicao para trajectory_profile=challenging ou
+    # task_type=manipulation. [0.0, 0.0, 0.0] preserva position_gains.
+    challenging_position_gains: [0.0, 0.0, 0.0]
+    # position_vertical controla posicao e inclinacao, mantendo yaw livre.
+    # vertical_yaw fixa o yaw escolhido para alinhar a pega; pose usa o
+    # Jacobiano geometrico completo [v; omega].
+    task_control_mode: pose
+    orientation_gains: [0.5, 0.5, 0.5]
+    # Opt-in: ganhos angulares para challenging/manipulation ([0, 0, 0] herda
+    # orientation_gains) ou acoplamento proporcional aos ganhos de posicao.
+    challenging_orientation_gains: [0.0, 0.0, 0.0]
+    couple_orientation_gains_to_position: false
+    # Opt-in: limite angular separado (rad/s) na saturacao [v; omega].
+    # 0.0 preserva a saturacao combinada original em max_cartesian_speed.
+    max_angular_speed: 0.0
+    # Opt-in: metrica de erro angular ('vee' preserva 0.5*vee(Rd*R^T-R*Rd^T);
+    # 'log' usa log(Rd*R^T)^v em SO(3) evitando singularidade antipodal a 180 deg).
+    orientation_error_mode: vee
+    # Opt-in: para garras paralelas simetricas (RG2/RG6), escolhe entre
+    # manipulation_grasp_yaw e yaw+pi a orientacao com menor distancia geodesica
+    # a partir da pose inicial, evitando dobras antipodais de 180 deg.
+    grasp_yaw_symmetry_pi: false
+    orientation_target_mode: initial
+    target_orientation_rpy: [0.0, 0.0, 0.0]
+    # Posicoes da cena Gazebo em base_link; o controlador converte para base.
+    manipulation_object_frame: base_link
+    cube_position: [-0.35, 0.0, 0.17]
+    # Pose dinamica publicada pelo modelo manipulation_cube; enquanto o topico
+    # ainda nao chega, o marcador e a CBF usam cube_position como fallback.
+    cube_pose_topic: /model/manipulation_cube/pose
+    cube_pose_timeout: 0.25
+    drop_position: [-0.30, 0.18]
+    # A geometria cilíndrica representa a mesa; os launchers de manipulação
+    # a habilitam no modo enforce.
+    cylinder_position: [-0.35, 0.0]
+    cylinder_radius: 0.08
+    cylinder_height: 0.15
+    cube_size: 0.04
+    # Geometria visual da caixa aberta no RViz; o volume e apenas marcador,
+    # pois a CBF diferencial da tarefa ainda protege mesa e cubo.
+    drop_box_size: [0.08, 0.08, 0.04]
+    drop_box_center_z: 0.02
+    drop_box_safe_distance: 0.005
+    # Compatibilidade com ensaios antigos; a manipulacao atual nao cria
+    # waypoints de aproximacao, elevacao ou retracao.
+    manipulation_approach_height: 0.05
+    manipulation_lift_height: 0.05
+    manipulation_drop_approach_height: 0.14
+    manipulation_release_height: 0.08
+    manipulation_retract_height: 0.16
+    # HOME usa x/y da pose inicial capturada apos a estabilizacao e limita sua
+    # altura a 0,30 m. O modo fixed continua permitindo uma pose explicita.
+    manipulation_home_mode: initial
+    manipulation_home_position: [0.0, 0.0, 0.30]
+    manipulation_home_height: 0.30
+    # Opt-in: orientacao no waypoint HOME ('target' preserva o padrao atual;
+    # 'initial' restaura a orientacao inicial; 'position_only' regula apenas posicao).
+    manipulation_home_orientation_mode: target
+    # Pose de pega alinhada às faces do cubo axis-aligned.
+    manipulation_grasp_yaw: 0.0
+    gripper_open_width: 0.08
+    gripper_grasp_width: 0.035
+    gripper_width_topic: /finger_width_controller/commands
     damping: 0.05
     controller_mode: qp
     qp_absolute_tolerance: 1.0e-6
@@ -25,11 +90,114 @@ cartesian_position_test:
     qp_max_iterations: 4000
     qp_time_limit: 0.01
     qp_polishing: false
+    # off: nao calcula; monitor: registra; enforce: adiciona ao QP.
+    self_collision_cbf_mode: off
+    self_collision_safe_distance: 0.03
+    self_collision_cbf_gain: 5.0
+    self_collision_distance_tolerance: 5.0e-4
+    self_collision_distance_max_iterations: 20
+    # Pares excluidos por serem adjacentes/estruturais ou geometricamente
+    # artificiais; C52 tambem e excluido integralmente mais abaixo.
+    self_collision_excluded_pairs:
+      - link_3_obj_1__link_5_obj_0
+      - link_2_obj_2__link_4_obj_1
+      - link_3_obj_0__link_5_obj_0
+      - link_2_obj_2__link_4_obj_0
+      # C52 = link_5_obj_1: cilindro fino do ultimo elo, mantido apenas
+      # como referencia visual e excluido das restricoes de autocolisao.
+      - link_0_obj_0__link_5_obj_1
+      - link_1_obj_0__link_5_obj_1
+      - link_1_obj_1__link_5_obj_1
+      - link_1_obj_2__link_5_obj_1
+      - link_2_obj_0__link_5_obj_1
+      - link_2_obj_1__link_5_obj_1
+      - link_2_obj_2__link_5_obj_1
+      - link_3_obj_0__link_5_obj_1
+      - link_3_obj_1__link_5_obj_1
+    # off: oculta; closest: menor distancia; all: todos os pares avaliados.
+    self_collision_witness_mode: closest
+    self_collision_witness_topic: /self_collision/witness_markers
+    self_collision_witness_frame: base
+    # Envelope axis-aligned no frame base: xmin, xmax, ymin, ymax, zmin, zmax.
+    workspace_cbf_mode: monitor
+    workspace_bounds: [-0.45, 0.45, -0.55, 0.55, 0.02, 0.90]
+    workspace_safe_margin: 0.05
+    workspace_cbf_gain: 7.0
+    workspace_boundary_topic: /workspace/boundary_markers
+    workspace_boundary_frame: base
+    workspace_boundary_line_width: 0.005
+    workspace_boundary_witness_topic: /workspace/boundary_witness_markers
+    cylinder_cbf_mode: off
+    cylinder_safe_distance: 0.03
+    cylinder_cbf_gain: 5.0
+    cylinder_witness_mode: closest
+    cylinder_witness_topic: /cylinder_collision/witness_markers
+    cylinder_obstacle_topic: /table_collision/obstacle_marker
+    cylinder_obstacle_frame: base
+    # A CBF do cubo protege a aproximacao direta. Os quatro volumes moveis da
+    # RG2 permanecem protegidos durante a aproximacao e so sao excluidos na
+    # janela final de contato, proxima do alvo do cubo.
+    cube_cbf_mode: off
+    cube_safe_distance: 0.005
+    cube_cbf_gain: 5.0
+    cube_cbf_contact_activation_distance: 0.06
+    cube_cbf_excluded_pairs:
+      - link_5_obj_4
+      - link_5_obj_5
+      - link_5_obj_6
+      - link_5_obj_7
+    cube_witness_mode: closest
+    cube_witness_topic: /cube_collision/witness_markers
+    cube_obstacle_topic: /cube_collision/obstacle_marker
+    cube_obstacle_frame: base
+    drop_box_obstacle_topic: /drop_box/obstacle_marker
+    drop_box_obstacle_frame: base
+    # A caixa e destino da tarefa: a linha e diagnostica e nao entra no QP.
+    drop_box_witness_mode: closest
+    drop_box_witness_topic: /drop_box/witness_markers
+    # Opt-in: backend de distancia diferenciavel UAIbot para as CBFs de
+    # obstaculos (analytic preserva o comportamento atual validado; uaibot usa
+    # Utils.compute_dist com cache compartilhado e warm-start).
+    distance_backend: analytic
+    cylinder_distance_backend: ""
+    cube_distance_backend: ""
+    drop_box_distance_backend: ""
+    # Opt-in: modo da autocolisao (python preserva o legado; auto/c++ usa cache
+    # compartilhado em C++ quando CPP_SO_FOUND=1).
+    self_collision_distance_mode: python
+    uaibot_distance_mode: auto
+    uaibot_distance_h: 0.001
+    uaibot_distance_eps: 0.0005
+    uaibot_distance_tolerance: 5.0e-4
+    uaibot_distance_max_iterations: 20
+    # Opt-in: verificacao fisica do cubo pela pose observada
+    # (/model/manipulation_cube/pose). O bloco cube_verification e sempre
+    # gravado no JSON em tarefas de manipulacao; require_cube_verification=true
+    # reprova o ensaio caso a verificacao fisica falhe mesmo com sucesso cinematico.
+    require_cube_verification: false
+    cube_verification_min_lift_elevation: 0.010
+    cube_verification_transport_tcp_tolerance: 0.030
+    cube_verification_drop_xy_tolerance: 0.010
+    cube_verification_drop_z_tolerance: 0.010
+    cube_verification_min_stable_duration: 1.0
+    cube_verification_max_stable_displacement: 0.002
+    cube_verification_require_live_pose: true
     max_cartesian_speed: 0.01
     max_abs_joint_velocity: 0.10
+    # Limites efetivos usados pelos perfis complex e challenging.
+    complex_max_cartesian_speed: 0.08
+    complex_max_abs_joint_velocity: 0.60
+    complex_max_control_duration: 120.0
+    complex_max_wall_control_duration: 600.0
     position_tolerance: 0.001
+    # Opt-in: tolerancia de transicao para waypoints intermediarios; o alvo
+    # final mantem position_tolerance. 0.0 herda position_tolerance.
+    intermediate_waypoint_tolerance: 0.0
     settle_duration: 0.5
     success_hold_duration: 0.5
+    # Opt-in: duracao do hold para waypoints intermediarios (>= 0.0 s).
+    # -1.0 herda success_hold_duration.
+    intermediate_hold_duration: -1.0
     zero_hold_duration: 0.5
     max_control_duration: 30.0
     max_wall_control_duration: 180.0
