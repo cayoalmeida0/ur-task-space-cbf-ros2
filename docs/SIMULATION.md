@@ -162,12 +162,46 @@ QP e é limpo nos demais waypoints.
 
 Com `closest`, as relações visuais ficam separadas em displays RViz:
 autocolisão, mesa, cubo, fronteira e caixa (esta última somente no waypoint de
-colocação). As linhas de mesa, cubo e caixa começam na superfície do proxy
-esférico do robô e terminam na superfície física do obstáculo; a linha da
-fronteira termina na face física ativa do envelope. A margem de segurança
-continua somente no valor da barreira. Use `all` nos parâmetros
-`self_collision_witness_mode`, `cylinder_witness_mode`, `cube_witness_mode` ou
-`drop_box_witness_mode` quando precisar de todos os pares de uma família.
+colocação). As linhas de mesa, cubo e caixa começam na superfície exata da
+primitiva de colisão do robô (`Ball`, `Cylinder` ou `Box` orientado) e terminam
+na superfície física do obstáculo, enquanto o QP mantém a distância conservadora
+pela esfera envolvente; a linha da fronteira termina na face física ativa do
+envelope. A margem de segurança continua somente no valor da barreira. Use `all`
+nos parâmetros `self_collision_witness_mode`, `cylinder_witness_mode`,
+`cube_witness_mode` ou `drop_box_witness_mode` quando precisar de todos os pares
+de uma família.
+
+### Layout lado a lado (Gazebo + RViz sem painel Displays, opt-in)
+
+O comando padrão `make sim` continua abrindo `ur_cbf.rviz` sem alterações. Para
+acompanhar Gazebo e RViz lado a lado com a viewport 3D do RViz maximizada
+(painel `Displays` oculto, mantendo todos os displays de robô, obstáculos e
+witnesses ativos):
+
+```bash
+make sim RVIZ_HIDE_DISPLAYS=true
+```
+
+Dentro de `make shell`, o mesmo comportamento é ativado por parâmetro do launch:
+
+```bash
+ros2 launch ur_cbf_bringup simulation.launch.py rviz_hide_displays:=true
+```
+
+Para reposicionar automaticamente as janelas já abertas (Gazebo na metade
+esquerda, RViz na metade direita) em uma sessão X11 do host, execute em outro
+terminal do host:
+
+```bash
+make tile-windows
+```
+
+O script `scripts/tile_sim_windows.sh` usa `wmctrl` (recomendado:
+`sudo apt install wmctrl`) ou `xdotool` quando disponíveis. Em sessões sem esses
+utilitários (ou Wayland puro), use os atalhos nativos do gerenciador de janelas
+(no GNOME/Ubuntu: `Super+Seta Esquerda` no Gazebo e `Super+Seta Direita` no
+RViz). Caso queira reabrir o painel `Displays` no RViz durante a sessão, use o
+menu `Panels -> Add New Panel -> Displays`.
 
 Para observar a CBF sem alterar o comando nominal, use `monitor`. Para ativá-la
 no QP, use `enforce` com `controller_mode:=qp`:

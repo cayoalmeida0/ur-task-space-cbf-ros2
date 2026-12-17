@@ -153,6 +153,9 @@ def launch_setup(context):
     safety_k_position = LaunchConfiguration("safety_k_position")
     launch_rviz = LaunchConfiguration("launch_rviz")
     rviz_config_file = LaunchConfiguration("rviz_config_file")
+    rviz_hide_displays = (
+        LaunchConfiguration("rviz_hide_displays").perform(context).strip().lower()
+    )
     gazebo_gui = LaunchConfiguration("gazebo_gui")
     world_file = LaunchConfiguration("world_file")
 
@@ -172,6 +175,15 @@ def launch_setup(context):
     onrobot_share = Path(get_package_share_directory("onrobot_description"))
     description_file = bringup_share / "urdf" / gripper_spec.description_file
     controllers_file = bringup_share / "config" / "ur_onrobot_controllers.yaml"
+    resolved_rviz_config = rviz_config_file.perform(context)
+    default_rviz_config = str(bringup_share / "rviz" / "ur_cbf.rviz")
+    if (
+        rviz_hide_displays == "true"
+        and resolved_rviz_config == default_rviz_config
+    ):
+        resolved_rviz_config = str(
+            bringup_share / "rviz" / "ur_cbf_side_by_side.rviz"
+        )
 
     rviz_description_content = _description_command(
         description_file,
@@ -213,7 +225,7 @@ def launch_setup(context):
         executable="rviz2",
         name="rviz2",
         output="log",
-        arguments=["-d", rviz_config_file],
+        arguments=["-d", resolved_rviz_config],
         condition=IfCondition(launch_rviz),
     )
 
@@ -355,6 +367,17 @@ def generate_launch_description():
                 "rviz_config_file",
                 default_value=PathJoinSubstitution(
                     [FindPackageShare("ur_cbf_bringup"), "rviz", "ur_cbf.rviz"]
+                ),
+            ),
+            DeclareLaunchArgument(
+                "rviz_hide_displays",
+                default_value=EnvironmentVariable(
+                    "RVIZ_HIDE_DISPLAYS", default_value="false"
+                ),
+                choices=["true", "false"],
+                description=(
+                    "Opt-in: abre o RViz com ur_cbf_side_by_side.rviz (painel "
+                    "Displays oculto e geometria preparada para a metade direita)."
                 ),
             ),
             DeclareLaunchArgument("gazebo_gui", default_value="true"),

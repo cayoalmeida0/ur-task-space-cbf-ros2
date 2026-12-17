@@ -5,8 +5,9 @@ ONROBOT_IP ?= 192.168.1.1
 ONROBOT_PORT ?= 502
 CBF_VOLUMES ?= true
 CBF_VOLUMES_GAZEBO ?= false
+RVIZ_HIDE_DISPLAYS ?= false
 
-.PHONY: init configure-real diagnose build shell check gui-auth sim test-cbf-motion real down
+.PHONY: init configure-real diagnose build shell check gui-auth sim tile-windows test-cbf-motion real down
 
 init:
 	@./scripts/sync_env.sh
@@ -34,6 +35,9 @@ build: init
 	$(COMPOSE) --profile dev build ur_cbf_dev
 
 shell: init
+	CBF_VOLUMES="$(CBF_VOLUMES)" \
+	CBF_VOLUMES_GAZEBO="$(CBF_VOLUMES_GAZEBO)" \
+	RVIZ_HIDE_DISPLAYS="$(RVIZ_HIDE_DISPLAYS)" \
 	$(COMPOSE) --profile dev run --rm ur_cbf_dev
 
 check: init
@@ -62,7 +66,11 @@ sim: init gui-auth
 	AUTO_BUILD=never $(COMPOSE) --profile dev run --rm ur_cbf_dev colcon build --symlink-install
 	CBF_VOLUMES="$(CBF_VOLUMES)" \
 	CBF_VOLUMES_GAZEBO="$(CBF_VOLUMES_GAZEBO)" \
+	RVIZ_HIDE_DISPLAYS="$(RVIZ_HIDE_DISPLAYS)" \
 	AUTO_BUILD=never $(COMPOSE) --profile sim up ur_cbf_sim
+
+tile-windows:
+	@./scripts/tile_sim_windows.sh
 
 test-cbf-motion: init
 	@if [ -f /.dockerenv ]; then \

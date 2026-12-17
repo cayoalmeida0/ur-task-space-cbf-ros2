@@ -51,8 +51,9 @@ upsert() {
   temporary="$(mktemp "${target}.tmp.XXXXXX")"
 }
 
-# Estas chaves identificam a revisao consolidada e sao gerenciadas pelo projeto.
-for managed_key in IMAGE_TAG ONROBOT_TYPE; do
+# Estas chaves identificam a revisao consolidada e a politica padrao do projeto
+# (volumes CBF ocultos no Gazebo por padrao; sobreposicao pontual via Makefile/CLI).
+for managed_key in IMAGE_TAG ONROBOT_TYPE CBF_VOLUMES_GAZEBO; do
   managed_value="$(template_value "${managed_key}")"
   if [[ -z "${managed_value}" ]]; then
     echo "ERRO: ${managed_key} nao definido em ${template}." >&2

@@ -345,7 +345,7 @@ def test_rg2_uses_project_volumes_and_rg6_remains_without_unvalidated_tool_volum
 
     for description in (rg2, rg6):
         assert "cbf_visual_volumes.urdf.xacro" in description
-        assert 'name="show_cbf_volumes"' in description
+        assert 'name="show_cbf_volumes" default="false"' in description
         assert "<xacro:ur3e_cbf_visual_volumes" in description
         assert "selected_ur_type == 'ur3e'" in description
     assert "<xacro:rg2_cbf_visual_volume" in rg2
@@ -385,10 +385,12 @@ def test_cbf_visual_volumes_can_be_toggled_without_editing_env():
 
     assert "CBF_VOLUMES: ${CBF_VOLUMES:-true}" in compose
     assert "CBF_VOLUMES_GAZEBO: ${CBF_VOLUMES_GAZEBO:-false}" in compose
+    assert "- show_cbf_volumes:=${CBF_VOLUMES:-true}" in compose
+    assert "- show_cbf_volumes_gazebo:=${CBF_VOLUMES_GAZEBO:-false}" in compose
     assert "CBF_VOLUMES ?= true" in makefile
     assert "CBF_VOLUMES_GAZEBO ?= false" in makefile
-    assert 'CBF_VOLUMES="$(CBF_VOLUMES)" \\' in makefile
-    assert 'CBF_VOLUMES_GAZEBO="$(CBF_VOLUMES_GAZEBO)" \\' in makefile
+    assert makefile.count('CBF_VOLUMES="$(CBF_VOLUMES)" \\') >= 2
+    assert makefile.count('CBF_VOLUMES_GAZEBO="$(CBF_VOLUMES_GAZEBO)" \\') >= 2
     assert "test-cbf-motion: init" in makefile
     assert "./scripts/test_cbf_volume_motion.sh" in makefile
     assert "CBF_VOLUMES=true" in env_example
@@ -411,13 +413,17 @@ def test_cbf_visual_volumes_can_be_toggled_without_editing_env():
 
 
 def test_manipulation_scenarios_keep_volumes_hidden_in_gazebo():
+    control_root = REPOSITORY_ROOT / "ur_cbf_ws" / "src" / "ur_cbf_control"
     for scenario in ("01", "02", "03"):
         launch = (
             PACKAGE_ROOT / "launch" / f"manipulation_scenario_{scenario}.launch.py"
         ).read_text(encoding="utf-8")
+        control_launch = (
+            control_root / "launch" / f"manipulation_scenario_{scenario}.launch.py"
+        ).read_text(encoding="utf-8")
         assert '"show_cbf_volumes": "true"' in launch
         assert '"show_cbf_volumes_gazebo": "false"' in launch
-        assert '"cube_cbf_mode": "enforce"' in launch
+        assert '"cube_cbf_mode": "enforce"' in control_launch
 
 
 @pytest.mark.parametrize(
@@ -454,3 +460,58 @@ def test_visual_motion_test_is_simulation_only_and_returns_each_joint():
     assert "pulse_duration" in script
     assert "max_abs_velocity:=0.35" in script
     assert "state_timeout:=1.0" in script
+
+
+def test_side_by_side_rviz_config_hides_displays_panel_and_preserves_topics():
+    import subprocess
+    import yaml
+
+    rviz_path = PACKAGE_ROOT / "rviz" / "ur_cbf_side_by_side.rviz"
+    rviz_text = rviz_path.read_text(encoding="utf-8")
+    data = yaml.safe_load(rviz_text)
+
+    assert data["Panels"] == []
+    assert data["Visualization Manager"]["Global Options"]["Fixed Frame"] == "base_link"
+    window_geometry = data["Window Geometry"]
+    assert window_geometry["Hide Left Dock"] is True
+    assert window_geometry["Hide Right Dock"] is True
+    assert window_geometry["Displays"]["collapsed"] is True
+    assert "QMainWindow State" not in window_geometry
+
+    for topic in (
+        "/self_collision/witness_markers",
+        "/workspace/boundary_markers",
+        "/workspace/boundary_witness_markers",
+        "/cylinder_collision/witness_markers",
+        "/table_collision/obstacle_marker",
+        "/drop_box/obstacle_marker",
+        "/drop_box/witness_markers",
+        "/cube_collision/obstacle_marker",
+        "/cube_collision/witness_markers",
+    ):
+        assert topic in rviz_text
+
+    simulation_launch = (PACKAGE_ROOT / "launch" / "simulation.launch.py").read_text(
+        encoding="utf-8"
+    )
+    compose = (REPOSITORY_ROOT / "docker" / "compose.yaml").read_text(
+        encoding="utf-8"
+    )
+    makefile = (REPOSITORY_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert '"rviz_hide_displays"' in simulation_launch
+    assert '"ur_cbf_side_by_side.rviz"' in simulation_launch
+    assert "RVIZ_HIDE_DISPLAYS: ${RVIZ_HIDE_DISPLAYS:-false}" in compose
+    assert "- rviz_hide_displays:=${RVIZ_HIDE_DISPLAYS:-false}" in compose
+    assert "RVIZ_HIDE_DISPLAYS ?= false" in makefile
+    assert "tile-windows:" in makefile
+
+    tile_script = REPOSITORY_ROOT / "scripts" / "tile_sim_windows.sh"
+    subprocess.run(["bash", "-n", str(tile_script)], check=True)
+    dry_run = subprocess.run(
+        [str(tile_script), "--dry-run", "--width", "1920", "--height", "1080"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "Gazebo=0,32,960x1048" in dry_run.stdout
+    assert "RViz=960,32,960x1048" in dry_run.stdout

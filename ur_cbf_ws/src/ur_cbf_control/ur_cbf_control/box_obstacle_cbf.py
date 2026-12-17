@@ -20,6 +20,11 @@ from typing import Any, Sequence
 
 import numpy as np
 
+from ur_cbf_control.collision_spheres import (
+    RobotCollisionSpheresError,
+    closest_witness_points_to_convex_obstacle,
+)
+
 
 class BoxObstacleCbfError(RuntimeError):
     """Indica geometria ou parametros invalidos do obstaculo em caixa."""
@@ -185,6 +190,19 @@ def evaluate_box_obstacle_distances(
             f"Falha na cinematica DH do obstaculo em caixa: {error}"
         ) from error
 
+    def _project_box_surface(query: np.ndarray) -> np.ndarray:
+        _, _, closest = _signed_distance_and_gradient(
+            query,
+            center=obstacle_center,
+            half_extents=half_extents,
+        )
+        return closest
+
+    def _project_box_solid(query: np.ndarray) -> np.ndarray:
+        return obstacle_center + np.clip(
+            query - obstacle_center, -half_extents, half_extents
+        )
+
     distances: list[float] = []
     jacobian_rows: list[np.ndarray] = []
     robot_witnesses: list[np.ndarray] = []
@@ -214,7 +232,7 @@ def evaluate_box_obstacle_distances(
             world = dh @ attached_transform
             point = world[:3, 3]
             primitive_radius = _primitive_bounding_radius(primitive)
-            signed_distance, gradient, obstacle_point = (
+            signed_distance, gradient, _ = (
                 _signed_distance_and_gradient(
                     point,
                     center=obstacle_center,
@@ -228,10 +246,22 @@ def evaluate_box_obstacle_distances(
             distance_jacobian = gradient.reshape(1, 3) @ point_jacobian
             distances.append(float(signed_distance - primitive_radius))
             jacobian_rows.append(distance_jacobian.reshape(-1))
-            # A CBF permanece baseada na distancia assinada; o witness comeca
-            # na superficie da esfera proxy mais proxima da caixa.
-            robot_witnesses.append((point - primitive_radius * gradient).copy())
-            obstacle_witnesses.append(obstacle_point.copy())
+            # A CBF permanece conservadora pela esfera envolvente; os witness
+            # points visuais ligam as superficies fisicas reais da primitiva do
+            # robo (Ball/Cylinder/Box) e da caixa obstaculo.
+            try:
+                robot_point, obstacle_point = (
+                    closest_witness_points_to_convex_obstacle(
+                        primitive,
+                        world,
+                        project_obstacle_solid=_project_box_solid,
+                        project_obstacle_surface=_project_box_surface,
+                    )
+                )
+            except RobotCollisionSpheresError as error:
+                raise BoxObstacleCbfError(str(error)) from error
+            robot_witnesses.append(robot_point)
+            obstacle_witnesses.append(obstacle_point)
             labels.append(label)
 
     if not distances:

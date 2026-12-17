@@ -16,6 +16,11 @@ from typing import Any, Sequence
 
 import numpy as np
 
+from ur_cbf_control.collision_spheres import (
+    RobotCollisionSpheresError,
+    closest_witness_points_to_convex_obstacle,
+)
+
 
 class CylinderObstacleCbfError(RuntimeError):
     """Indica geometria ou parâmetros inválidos do obstáculo cilíndrico."""
@@ -196,6 +201,28 @@ def evaluate_cylinder_obstacle_distances(
             f"Falha na cinemática DH do obstáculo cilíndrico: {error}"
         ) from error
 
+    def _project_cylinder_surface(query: np.ndarray) -> np.ndarray:
+        dist, grad = _signed_distance_and_gradient(
+            query,
+            center_xy=center,
+            radius=float(radius),
+            z_min=0.0,
+            z_max=float(height),
+        )
+        return query - grad * dist
+
+    def _project_cylinder_solid(query: np.ndarray) -> np.ndarray:
+        dist, grad = _signed_distance_and_gradient(
+            query,
+            center_xy=center,
+            radius=float(radius),
+            z_min=0.0,
+            z_max=float(height),
+        )
+        if dist <= 0.0:
+            return query.copy()
+        return query - grad * dist
+
     distances: list[float] = []
     jacobian_rows: list[np.ndarray] = []
     robot_witnesses: list[np.ndarray] = []
@@ -220,17 +247,20 @@ def evaluate_cylinder_obstacle_distances(
                 z_min=-primitive_radius,
                 z_max=float(height) + primitive_radius,
             )
-            # A CBF usa a geometria expandida acima; os endpoints visuais
-            # usam a superficie cilindrica real e a esfera proxy do robo.
-            physical_distance, physical_gradient = _signed_distance_and_gradient(
-                point,
-                center_xy=center,
-                radius=float(radius),
-                z_min=0.0,
-                z_max=float(height),
-            )
-            obstacle_point = point - physical_gradient * physical_distance
-            robot_point = point - primitive_radius * physical_gradient
+            # A CBF usa a geometria expandida acima para manter o conservadorismo
+            # no QP; os witness points visuais usam as superficies reais da
+            # primitiva do robo (Ball/Cylinder/Box) e do cilindro fisico.
+            try:
+                robot_point, obstacle_point = (
+                    closest_witness_points_to_convex_obstacle(
+                        primitive,
+                        world,
+                        project_obstacle_solid=_project_cylinder_solid,
+                        project_obstacle_surface=_project_cylinder_surface,
+                    )
+                )
+            except RobotCollisionSpheresError as error:
+                raise CylinderObstacleCbfError(str(error)) from error
             point_jacobian = (
                 link_jacobian[:3, :]
                 - _skew(point - dh[:3, 3]) @ link_jacobian[3:6, :]
