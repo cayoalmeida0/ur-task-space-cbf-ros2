@@ -23,29 +23,38 @@ real: velocidades articulares em
 
 ## Estado atual — dez/2026
 
-- **Backend exclusivo UAIbot com primitivas exatas:** todas as CBFs
-  geométricas (autocolisão, mesa cilíndrica, cubo orientado e diagnóstico da
-  caixa) utilizam exclusivamente o backend UAIbot (`distance_backend:=uaibot`,
-  padrão) sobre as 19 primitivas exatas (`Ball`, `Cylinder`, `Box`) com cache
-  compartilhado de frames DH/Jacobianos e warm-start. O antigo backend
-  analítico por esfera envolvente foi removido (solicitar
-  `distance_backend:=analytic` gera erro explícito).
-- **Comparativo Smooth Distance (GAP vs Euclidiano):** controlado diretamente
-  pelos parâmetros `uaibot_distance_h` e `uaibot_distance_eps` (com
-  `uaibot_distance_mode:=auto`, C++ quando disponível):
+- **Backend único UAIbot com primitivas exatas:** todas as CBFs geométricas
+  (autocolisão, mesa cilíndrica, cubo orientado e diagnóstico da caixa)
+  utilizam exclusivamente o backend UAIbot (`distance_backend:=uaibot`, padrão)
+  sobre as 19 primitivas exatas (`Ball`, `Cylinder`, `Box`) com cache
+  compartilhado de frames DH/Jacobianos e warm-start (o antigo backend
+  alternativo foi removido).
+- **Comparativo Smooth Distance ligada (GAP) vs desligada (Euclidiano):**
+  controlado diretamente pelos parâmetros `uaibot_distance_h` e
+  `uaibot_distance_eps` (com `uaibot_distance_mode:=auto`, C++ quando
+  disponível):
   - **Smooth Distance LIGADA (GAP, padrão):** `uaibot_distance_h:=0.001`,
     `uaibot_distance_eps:=0.0005` m;
   - **Smooth Distance DESLIGADA (Euclidiano exato):** `uaibot_distance_h:=0.0`,
     `uaibot_distance_eps:=0.0`.
-- **Conjunto 10+3 validado:** 10 cenários robustos de manipulação (10/10
-  convergência cinemática headless, `0` erros de QP) e 3 cenários extremos onde
-  as CBFs impedem a tarefa com segurança (fronteira do workspace, mesa
-  alta/alcance e mesa alta interna — viável desde `t = 0` com geometria exata
-  UAIbot). Custo medido do ciclo das 4 CBFs ≈10,1–10,6 ms (orçamento de 20 ms a
-  50 Hz).
+- **Conjunto 10+3 validado:** 10 cenários nominais de manipulação (ids
+  `robust_01` a `robust_10`, 10/10 convergência cinemática headless, `0` erros
+  de QP) e 3 cenários extremos onde as CBFs impedem a tarefa com segurança
+  (fronteira do workspace, mesa alta/alcance e mesa alta interna — viável desde
+  `t = 0` com geometria exata UAIbot). Custo medido do ciclo das 4 CBFs
+  ≈10,1–10,6 ms (orçamento de 20 ms a 50 Hz).
+- **Janela de contato da CBF do cubo (`30 mm`) e validação no Gazebo
+  (18/12/2026):** `cube_cbf_contact_activation_distance` padrão reduzido para
+  `0,03 m` (`30 mm`) após a sessão de validação no Gazebo em 18/12/2026:
+  - `robust_01`: aprovado com erro final de `0,75 mm`;
+  - `robust_10`: aprovado e sem toque leve da pinça na beirada do cubo com a
+    janela de `30 mm`;
+  - `robust_04`: sucesso cinemático, porém elevação física de `8,37 mm` abaixo
+    do limiar de `10 mm`;
+  - extremo 03 (`extreme_03`): retido em `h = 0` sem colisão.
 - **Branches:** `feature/cbf-formulation` (base), `feature/robustez-velocidade`
   (robustez/velocidade + verificação do cubo),
-  `feature/distancias-diferenciaveis` (UAIbot padrão, GAP vs Euclidiano) e
+  `feature/distancias-diferenciaveis` (UAIbot único, GAP vs Euclidiano) e
   marco funcional `marco-funcional-gazebo-2026-12-17` preservado para retorno
   seguro.
 - **Reproduzir:** benchmark headless com
@@ -265,8 +274,8 @@ cubo axis-aligned. A mesa é tratada como um cilindro de colisão com margem de
 `0,01 m` e CBF em `enforce`; o cubo também é tratado como uma caixa axis-aligned
 de `0,04 m`, com margem adicional de `0,005 m` e CBF em `enforce`. Os quatro
 volumes móveis da RG2 permanecem protegidos durante a aproximação e só são
-excluídos nos últimos `0,06 m` do alvo, para permitir o contato intencional da
-pega; palma, punho e braço continuam protegidos. A altura do cubo é sempre
+excluídos nos últimos `0,03 m` (`30 mm`) do alvo, para permitir o contato
+intencional da pega; palma, punho e braço continuam protegidos. A altura do cubo é sempre
 `table_height + cube_size/2`.
 
 | Launcher | Mesa/cubo no `base_link` | Altura | Caixa no `base_link` |

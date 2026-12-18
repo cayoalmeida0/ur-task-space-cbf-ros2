@@ -299,7 +299,7 @@ class ManipulationScenario:
     cube_cbf_mode: str = "enforce"
     cube_safe_distance: float = 0.005
     cube_cbf_gain: float = 5.0
-    cube_cbf_contact_activation_distance: float = 0.06
+    cube_cbf_contact_activation_distance: float = 0.03
     cube_cbf_excluded_pairs: tuple[str, ...] = DEFAULT_CUBE_CBF_EXCLUDED_PAIRS
     cube_witness_mode: str = "closest"
 

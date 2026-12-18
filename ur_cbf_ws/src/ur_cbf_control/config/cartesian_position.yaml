@@ -140,7 +140,7 @@ cartesian_position_test:
     cube_cbf_mode: off
     cube_safe_distance: 0.005
     cube_cbf_gain: 5.0
-    cube_cbf_contact_activation_distance: 0.06
+    cube_cbf_contact_activation_distance: 0.03
     cube_cbf_excluded_pairs:
       - link_5_obj_4
       - link_5_obj_5

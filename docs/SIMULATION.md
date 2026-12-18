@@ -134,7 +134,7 @@ obstáculos (`uaibot.Cylinder` e `uaibot.Box` orientado), com suavização GAP
 (`uaibot_distance_h=0.001, uaibot_distance_eps=0.0005`, padrão) ou distância
 Euclidiana exata (`h=0, eps=0`). Os quatro volumes móveis da RG2 ficam
 protegidos durante a aproximação e são excluídos apenas na janela final de
-contato, quando o TCP já está a menos de `0,06 m` do alvo; palma, punho e braço
+contato, quando o TCP já está a menos de `0,03 m` do alvo; palma, punho e braço
 continuam protegidos.
 
 ### Volumes da cena e witness points

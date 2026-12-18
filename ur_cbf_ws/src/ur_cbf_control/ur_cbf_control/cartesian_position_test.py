@@ -224,7 +224,7 @@ class CartesianPositionTest(Node):
         self.declare_parameter("cube_cbf_mode", "off")
         self.declare_parameter("cube_safe_distance", 0.005)
         self.declare_parameter("cube_cbf_gain", 5.0)
-        self.declare_parameter("cube_cbf_contact_activation_distance", 0.06)
+        self.declare_parameter("cube_cbf_contact_activation_distance", 0.03)
         self.declare_parameter(
             "cube_cbf_excluded_pairs",
             [

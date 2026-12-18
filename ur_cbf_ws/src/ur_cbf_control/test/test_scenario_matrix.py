@@ -92,6 +92,7 @@ class ScenarioMatrixTest(unittest.TestCase):
         self.assertEqual(args["workspace_cbf_mode"], "enforce")
         self.assertEqual(args["cylinder_cbf_mode"], "enforce")
         self.assertEqual(args["cube_cbf_mode"], "enforce")
+        self.assertEqual(args["cube_cbf_contact_activation_distance"], "0.03")
         self.assertEqual(args["experiment_id"], scenario.scenario_id)
 
         sim_args = scenario.to_simulation_launch_arguments()

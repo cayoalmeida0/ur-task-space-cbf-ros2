@@ -169,7 +169,7 @@ Por padrão, `link_5_obj_4` a `link_5_obj_7` — os quatro volumes móveis das
 falanges e pontas da RG2 — são os pares que podem ser excluídos da CBF do cubo.
 Essa exclusão fica desativada durante toda a aproximação e é liberada somente
 quando o erro de posição do TCP para o alvo fica abaixo de
-`cube_cbf_contact_activation_distance` (padrão `0,06 m`). A palma, os punhos e
+`cube_cbf_contact_activation_distance` (padrão `0,03 m`). A palma, os punhos e
 o braço continuam sujeitos à restrição. A lista pode ser alterada por
 `cube_cbf_excluded_pairs` quando outra ferramenta ou estratégia de contato for
 avaliada.

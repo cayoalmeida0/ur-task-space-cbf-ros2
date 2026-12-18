@@ -632,7 +632,7 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "cube_cbf_contact_activation_distance",
-                default_value="0.06",
+                default_value="0.03",
                 description=(
                     "Distancia do TCP ao alvo na qual o contato final das pontas "
                     "pode ser liberado. Antes disso todos os volumes sao protegidos."
